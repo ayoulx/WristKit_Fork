@@ -256,10 +256,12 @@ public final class WatchStatusBridge {
                     HostStatus status = readHostStatus();
                     lastStatus = status;
                     setResultExtras(buildResult(request, status));
+                    LinkageDiagnostics.mark("WATCH_STATUS_QUERY_ANSWERED");
                 }
             };
             app.registerReceiver(receiver, new IntentFilter(WatchStatusQuery.ACTION),
                     Context.RECEIVER_EXPORTED);
+            LinkageDiagnostics.mark("WATCH_STATUS_QUERY_READY");
         } catch (RuntimeException error) {
             LinkageDiagnostics.failure("WATCH_STATUS_QUERY_REGISTER_FAILED", error);
             Log.w(TAG, "Could not register watch status query receiver", error);

@@ -1123,17 +1123,25 @@ private fun ThresholdPickerDialog(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    CenteredMiuixDialogHost(show = true, onDismissRequest = onDismiss) {
-        Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(12.dp))
-        presets.forEach { value ->
-            BasicComponent(
-                title = "$value%",
-                summary = if (value == current) "当前" else null,
-                onClick = { onPick(value) }
-            )
+    // 独立 Dialog 窗口：布局内浮层会被排到 LazyColumn 下方，滚出屏幕外。
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(Modifier.padding(24.dp).fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                presets.forEach { value ->
+                    BasicComponent(
+                        title = "$value%",
+                        summary = if (value == current) "当前" else null,
+                        onClick = { onPick(value) }
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                ActionButton(text = "取消", onClick = onDismiss)
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        ActionButton(text = "取消", onClick = onDismiss)
     }
 }

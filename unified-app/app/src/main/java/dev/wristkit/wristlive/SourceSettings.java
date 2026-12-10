@@ -455,11 +455,8 @@ public final class SourceSettings extends ContentProvider {
         if (fbExpectedWatch == state && now <= fbWatchEchoUntil) return new Bundle();
         int mode = cache == null ? DND_OFF : cache.getInt("dndMode", DND_OFF);
         if (!sendsToPhone(mode)) return new Bundle();
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm == null || !nm.isNotificationPolicyAccessGranted()) {
-            fbDndStatus = "phone_permission";
-            return new Bundle();
-        }
+        // 不在此处检查勿扰授权：应用动作走通知监听器的 requestInterruptionFilter，
+        // 不需要授权（见 DndSyncBridge.requestPhoneDnd）。
         boolean apply = fbLastWatchState != state
                 || isPhoneDndActive(context) != (state == 1);
         fbLastWatchState = state;
@@ -1053,10 +1050,7 @@ public final class SourceSettings extends ContentProvider {
                         prefs(context).edit().putInt(KEY_DND_WATCH_STATE, state).apply();
                         boolean echo = expectedWatch == state && SystemClock.elapsedRealtime() <= watchEchoUntil;
                         if (echo || !sendsToPhone(getDndMode(context))) return result;
-                        if (!hasDndPolicyAccess(context)) {
-                            putDndStatus(context, "phone_permission");
-                            return result;
-                        }
+                        // 不查勿扰授权：应用走通知监听器的 requestInterruptionFilter，无需授权。
                         if (previous != state || isPhoneDndActive(context) != (state == 1)) {
                             expectedPhone = state;
                             phoneEchoUntil = SystemClock.elapsedRealtime() + 3_000;

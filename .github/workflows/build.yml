@@ -64,8 +64,8 @@ jobs:
           WRISTKIT_KEYSTORE_BASE64: ${{ secrets.WRISTKIT_KEYSTORE_BASE64 }}
         run: |
           if [ -z "$WRISTKIT_KEYSTORE_BASE64" ]; then
-            echo "::warning::WRISTKIT_KEYSTORE_BASE64 未配置，产物将使用调试签名"
-            exit 0
+            echo "::error::签名 Secrets 未配置，拒绝产出调试签名包（会与正式安装冲突）。请到仓库 Settings → Secrets and variables → Actions 添加：WRISTKIT_KEYSTORE_BASE64（.signing/wristkit-release.p12.b64 的单行内容）、WRISTKIT_STORE_PASS、WRISTKIT_KEY_ALIAS=wristkit"
+            exit 1
           fi
           printf '%s' "$WRISTKIT_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/wristkit-release.p12"
           echo "WRISTKIT_KEYSTORE=$RUNNER_TEMP/wristkit-release.p12" >> "$GITHUB_ENV"

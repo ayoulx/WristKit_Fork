@@ -2,6 +2,7 @@ package dev.wristkit.wristlive;
 
 import dev.wristkit.LinkageDiagnostics;
 
+import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -40,6 +41,9 @@ import io.github.libxposed.api.XposedModuleInterface;
 public final class WristLiveBridge extends XposedModule {
     private static final String HOST = "com.huawei.health";
     private static final String TAG = "FitWristLive";
+    /** 勿扰应用请求：DndSyncBridge（:PhoneService）→ 本监听服务（:DaemonService）执行。 */
+    public static final String ACTION_DND_APPLY = "dev.wristkit.DND_APPLY";
+    public static final String EXTRA_DND_FILTER = "filter";
     private String process = "";
     private final Handler main = new Handler(Looper.getMainLooper());
     private ContentObserver settingsObserver;
@@ -110,6 +114,10 @@ public final class WristLiveBridge extends XposedModule {
                     configReceiver = new BroadcastReceiver() {
                         @Override public void onReceive(Context context, Intent intent) {
                             if (intent == null) return;
+                            if (ACTION_DND_APPLY.equals(intent.getAction())) {
+                                applyDndFromBridge(intent);
+                                return;
+                            }
                             Bundle config = intent.getBundleExtra(SourceSettings.EXTRA_CONFIG);
                             // 扁平 extras 用于 adb 手工下发与调试，字段名与整包一致。
                             if (config == null) config = intent.getExtras();
@@ -123,8 +131,10 @@ public final class WristLiveBridge extends XposedModule {
                         }
                     };
                     try {
+                        IntentFilter pushFilter = new IntentFilter(SourceSettings.ACTION_PUSH_CONFIG);
+                        pushFilter.addAction(ACTION_DND_APPLY);
                         currentListener.registerReceiver(configReceiver,
-                                new IntentFilter(SourceSettings.ACTION_PUSH_CONFIG),
+                                pushFilter,
                                 Context.RECEIVER_EXPORTED);
                     } catch (RuntimeException error) {
                         Log.w(TAG, "Could not register config receiver", error);
@@ -179,6 +189,33 @@ public final class WristLiveBridge extends XposedModule {
         Log.i(TAG, "Notification bridge listening for live-window sources");
 
         // ColorOS 流体云接收链已随 OPPO 系适配一并移除（小米侧走焦点通知）。
+    }
+
+    /**
+     * 执行勿扰应用请求。
+     *
+     * <p>用 {@link NotificationListenerService#requestInterruptionFilter}——监听器
+     * 通道不需要「勿扰控制」授权（HyperWatchLink 验证过的路径），宿主侧
+     * {@code setInterruptionFilter} 在没有授权时会抛 SecurityException。
+     */
+    private void applyDndFromBridge(Intent intent) {
+        NotificationListenerService listener = currentListener;
+        if (listener == null) return;
+        int filter = intent.getIntExtra(EXTRA_DND_FILTER, 0);
+        if (filter != NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                && filter != NotificationManager.INTERRUPTION_FILTER_ALL) return;
+        Thread worker = new Thread(() -> {
+            try {
+                listener.requestInterruptionFilter(filter);
+                LinkageDiagnostics.mark("DND_LISTENER_APPLIED");
+                Log.i(TAG, "DND applied via listener filter=" + filter);
+            } catch (RuntimeException error) {
+                LinkageDiagnostics.failure("DND_LISTENER_APPLY_FAILED", error);
+                Log.w(TAG, "Listener DND apply failed", error);
+            }
+        }, "wristkit-dnd-apply");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     private void replayNotifications() {

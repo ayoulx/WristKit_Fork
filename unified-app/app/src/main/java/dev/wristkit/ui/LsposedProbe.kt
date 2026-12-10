@@ -25,7 +25,7 @@ data class LsposedCheckResult(
     val scopedClock: Boolean = false,
     val scopedCalendar: Boolean = false,
     val headline: String = "尚未检测 LSPosed 作用域",
-    val detail: String = "需要 Root 权限读取 LSPosed 配置库"
+    val detail: String = "正在向各作用域发起挂载自证…"
 ) {
     val isCoreReady: Boolean
         get() = state == LsposedState.ACTIVE || (moduleEnabled && scopedHealth)
@@ -58,11 +58,37 @@ object LsposedProbe {
         runRootBytes: (String) -> ByteArray?,
         runRootText: (String) -> String?
     ): LsposedCheckResult {
+        // 主路径：挂载自证（无 Root）。每个被本模块 hook 的进程都注册了
+        // ScopeSelfCheck 应答器，收到应答 = 该作用域确实挂载，比读配置库更硬。
+        val pingHealth = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_HEALTH)
+        val pingNotif = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_NOTIFICATION)
+        val pingClock = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, CLOCK_SCOPES.first())
+        val pingCalendar = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_CALENDAR)
+        if (pingHealth) {
+            return LsposedCheckResult(
+                state = LsposedState.ACTIVE,
+                moduleEnabled = true,
+                scopedHealth = true,
+                scopedNotification = pingNotif,
+                scopedClock = pingClock,
+                scopedCalendar = pingCalendar,
+                headline = "LSPosed 运行正常",
+                detail = buildString {
+                    append("挂载自证通过。")
+                    append(if (pingNotif) "通知管理✓　" else "通知管理✗　")
+                    append(if (pingClock) "时钟✓　" else "时钟✗　")
+                    append(if (pingCalendar) "日历✓" else "日历✗")
+                    append("。✗ 的作用域在 LSPosed 里补勾后重启对应应用即可。")
+                }
+            )
+        }
+
+        // 补充路径：自证没通时用 Root 读 LSPosed 配置库，区分「模块没启用」和「没勾作用域」。
         if (!rootAvailable) {
             return LsposedCheckResult(
                 state = LsposedState.NO_ROOT,
-                headline = "未获得 Root 权限，无法检测作用域",
-                detail = "授予 Root 权限后可自动核实 LSPosed 模块总开关与作用域勾选状态"
+                headline = "未检测到模块挂载",
+                detail = "请在 LSPosed 启用本模块并勾选「华为运动健康」，重启运动健康后重新检测"
             )
         }
 

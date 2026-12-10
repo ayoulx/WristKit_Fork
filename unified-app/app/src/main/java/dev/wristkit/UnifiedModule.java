@@ -34,6 +34,10 @@ public final class UnifiedModule extends XposedModule {
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         String pkg = param.getPackageName();
+        // 挂载自证应答器：模块界面靠它无 Root 验证作用域（ScopeSelfCheck）。
+        if (param.isFirstPackage()) {
+            dev.wristkit.wristlive.ScopeSelfCheck.install(pkg);
+        }
         if (CalendarAlarmBridge.CALENDAR.equals(pkg) && param.isFirstPackage()
                 && CalendarAlarmBridge.CALENDAR.equals(processName)
                 && PlatformProfile.supportsAlarmLinkage()) {

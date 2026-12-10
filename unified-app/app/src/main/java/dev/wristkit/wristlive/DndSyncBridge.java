@@ -607,23 +607,41 @@ public final class DndSyncBridge extends XposedModule {
                     ? "DND_ALREADY_MATCHED" : "DND_APPLY_SKIPPED");
             return;
         }
-        NotificationManager manager = app.getSystemService(NotificationManager.class);
+        requestPhoneDnd(app, desired);
+        handler.postDelayed(() -> {
+            boolean matched = SourceSettings.isPhoneDndActive(app) == desired;
+            call(app, matched ? "report_watch_dnd" : "watch_apply_failed", flag(desired));
+            LinkageDiagnostics.mark(matched ? "DND_PHONE_APPLIED" : "DND_PHONE_NOT_CONFIRMED");
+            Log.i(TAG, "Watch->phone DND on=" + desired + " confirmed=" + matched);
+        }, 450);
+    }
+
+    /**
+     * 应用手机勿扰。
+     *
+     * <p>主路径走通知监听器的 {@code requestInterruptionFilter}（由 :DaemonService
+     * 的 WristLiveBridge 执行）——不需要「勿扰控制」授权，HyperWatchLink 验证过；
+     * 有授权时同时直调 {@code setInterruptionFilter} 作双保险，两边幂等。
+     */
+    private void requestPhoneDnd(Context app, boolean on) {
+        int filter = on ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                : NotificationManager.INTERRUPTION_FILTER_ALL;
         try {
-            if (manager != null && SourceSettings.isPhoneDndActive(app) != desired) {
-                // Huawei Health owns the Android watch association and notification listener grant.
-                manager.setInterruptionFilter(desired ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                        : NotificationManager.INTERRUPTION_FILTER_ALL);
-            }
-            handler.postDelayed(() -> {
-                boolean matched = SourceSettings.isPhoneDndActive(app) == desired;
-                call(app, matched ? "report_watch_dnd" : "watch_apply_failed", flag(desired));
-                LinkageDiagnostics.mark(matched ? "DND_PHONE_APPLIED" : "DND_PHONE_NOT_CONFIRMED");
-                Log.i(TAG, "Watch->phone DND on=" + desired + " confirmed=" + matched);
-            }, 450);
+            Intent req = new Intent(WristLiveBridge.ACTION_DND_APPLY)
+                    .setPackage("com.huawei.health")
+                    .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+                    .putExtra(WristLiveBridge.EXTRA_DND_FILTER, filter);
+            app.sendBroadcast(req);
         } catch (RuntimeException error) {
-            call(app, "watch_apply_failed", flag(desired));
-            LinkageDiagnostics.failure("DND_APPLY_FAILED", error);
-            Log.w(TAG, "Could not change phone DND through Huawei Health", error);
+            Log.w(TAG, "DND apply broadcast failed", error);
+        }
+        try {
+            NotificationManager manager = app.getSystemService(NotificationManager.class);
+            if (manager != null && manager.isNotificationPolicyAccessGranted()) {
+                manager.setInterruptionFilter(filter);
+            }
+        } catch (RuntimeException ignored) {
+            // 没有勿扰授权就只靠监听器路径，不再当失败。
         }
     }
 

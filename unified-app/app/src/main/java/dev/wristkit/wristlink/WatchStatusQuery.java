@@ -12,6 +12,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import dev.wristkit.LinkageDiagnostics;
+
 /**
  * 小组件 / 磁贴 → 华为健康 {@code :PhoneService} 的手表状态查询通道。
  *
@@ -51,7 +53,10 @@ public final class WatchStatusQuery {
         }
         AtomicBoolean finished = new AtomicBoolean();
         Runnable timeout = () -> {
-            if (finished.compareAndSet(false, true)) callback.accept(Result.UNREACHABLE);
+            if (finished.compareAndSet(false, true)) {
+                LinkageDiagnostics.mark("WATCH_STATUS_QUERY_TIMEOUT");
+                callback.accept(Result.UNREACHABLE);
+            }
         };
         String id = UUID.randomUUID().toString();
         Intent request = new Intent(ACTION)
@@ -61,16 +66,17 @@ public final class WatchStatusQuery {
                 .putExtra(EXTRA_ELAPSED, SystemClock.elapsedRealtime());
         main.postDelayed(timeout, TIMEOUT_MS);
         try {
-            // shareIdentity 让宿主侧能按包名校验发送方（getSentFromPackage）。
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context receiverContext, Intent response) {
                     if (!finished.compareAndSet(false, true)) return;
                     main.removeCallbacks(timeout);
                     Bundle data = getResultExtras(false);
                     if (data == null || !id.equals(data.getString(EXTRA_REQUEST))) {
+                        LinkageDiagnostics.mark("WATCH_STATUS_QUERY_BAD_RESULT");
                         main.post(() -> callback.accept(Result.UNREACHABLE));
                         return;
                     }
+                    LinkageDiagnostics.mark("WATCH_STATUS_QUERY_OK");
                     main.post(() -> callback.accept(new Result(
                             data.getBoolean(RESULT_CONNECTED, false),
                             data.getString(RESULT_NAME, ""),
@@ -79,15 +85,10 @@ public final class WatchStatusQuery {
                             data.getLong(RESULT_AT, 0L))));
                 }
             };
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
-                android.app.BroadcastOptions options = android.app.BroadcastOptions.makeBasic();
-                options.setShareIdentityEnabled(true);
-                context.sendOrderedBroadcast(request, null, (String) null,
-                        receiver, main, 0, null, options.toBundle());
-            } else {
-                context.sendOrderedBroadcast(request, null, (String) null,
-                        receiver, main, 0, null, null);
-            }
+            // 不带 BroadcastOptions（shareIdentity 在部分 ROM 上会吞广播）；
+            // 宿主侧按「非系统 UID」校验发送方，响应不含敏感数据。
+            context.sendOrderedBroadcast(request, null, (String) null,
+                    receiver, main, 0, null, null);
         } catch (RuntimeException failed) {
             main.removeCallbacks(timeout);
             main.post(timeout);

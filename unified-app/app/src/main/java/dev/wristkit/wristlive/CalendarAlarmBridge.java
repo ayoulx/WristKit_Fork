@@ -37,8 +37,17 @@ public final class CalendarAlarmBridge {
         if (Build.VERSION.SDK_INT < 34) return;
         // Xiaomi Calendar 18.0.2.0 starts and stops its alarm separately from normal reminders.
         Class<?> klaxon = Class.forName("u1.b", false, loader);
-        Method play = klaxon.getDeclaredMethod("k", Context.class, MediaPlayer.class);
-        Method stop = klaxon.getDeclaredMethod("m");
+        Method play;
+        Method stop;
+        try {
+            play = klaxon.getDeclaredMethod("k", Context.class, MediaPlayer.class);
+            stop = klaxon.getDeclaredMethod("m");
+        } catch (NoSuchMethodException missing) {
+            // 诊断里要能看出是哪个签名没对上（日历小版本改混淆名）。
+            throw new ReflectiveOperationException(
+                    "klaxon anchor mismatch in " + klaxon.getName()
+                            + " (want k(Context,MediaPlayer)+m())", missing);
+        }
         Handler main = new Handler(Looper.getMainLooper());
         class Session {
             Context context;
