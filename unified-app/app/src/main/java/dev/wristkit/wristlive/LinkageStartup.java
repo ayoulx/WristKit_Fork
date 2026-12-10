@@ -10,9 +10,6 @@ public final class LinkageStartup extends Application {
     @Override public void onCreate() {
         super.onCreate();
         grantBridgeAccess(this);
-        // 系统发现：扫一次带 Seedling SDK 标记的应用进名单（GET_PROVIDERS 全量扫，放后台）。
-        // 装新应用后下次启动自动更新，不用手动维护名单。
-        new Thread(() -> SourceSettings.discoverSystemSources(this), "seedling-discover").start();
     }
 
     public static void grantBridgeAccess(Context context) {

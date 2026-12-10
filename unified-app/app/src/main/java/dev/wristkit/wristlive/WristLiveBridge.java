@@ -44,8 +44,6 @@ public final class WristLiveBridge extends XposedModule {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ContentObserver settingsObserver;
     private BroadcastReceiver configReceiver;
-    private volatile BroadcastReceiver fluidReceiver;
-    private Context appContext;
     private NotificationListenerService currentListener;
     private final Runnable replay = () -> replayNotifications();
     private XiaomiLiveRelay relay;
@@ -123,11 +121,6 @@ public final class WristLiveBridge extends XposedModule {
                     } catch (RuntimeException error) {
                         Log.w(TAG, "Could not register config receiver", error);
                     }
-                    // ColorOS：SystemUI 的 Seedling 通道把流体云的真实内容（标题、倒计时、
-                    // 进度）广播回来。fluidReceiver 在 installDaemonRelay 末尾用应用
-                    // Context 注册，不依赖 onListenerConnected 钩子时序。
-                    // 监听连上时 Application 必然就绪，这里再兜底注册一次（幂等）。
-                    registerFluidReceiver();
                     // The notification listener can bind before the paired-device service.
                     main.postDelayed(replay, 7_000L);
                     return result;
@@ -177,103 +170,7 @@ public final class WristLiveBridge extends XposedModule {
         LinkageDiagnostics.mark("LIVE_READY");
         Log.i(TAG, "Notification bridge listening for live-window sources");
 
-        // fluidReceiver 用应用 Context 注册（不依赖 onListenerConnected 钩子时序）。
-        // SystemUI 的 Seedling 通道把流体云真实内容广播回来，按 serviceId 汇合。
-        registerFluidReceiver();
-    }
-
-    private void registerFluidReceiver() {
-        registerFluidReceiver(0);
-    }
-
-    private void registerFluidReceiver(int attempt) {
-        synchronized (this) {
-            registerFluidReceiverLocked(attempt);
-        }
-    }
-
-    private void registerFluidReceiverLocked(int attempt) {
-        if (fluidReceiver != null) return; // 已注册
-        try {
-            Class<?> activityThread = Class.forName("android.app.ActivityThread");
-            Object app = activityThread.getMethod("currentApplication").invoke(null);
-            if (attempt == 0) Log.i(TAG, "Resync: currentApplication=" + app);
-            if (app instanceof Context) {
-                appContext = ((Context) app).getApplicationContext();
-                fluidReceiver = new BroadcastReceiver() {
-                    @Override public void onReceive(Context context, Intent intent) {
-                        if (intent == null || relay == null) return;
-                        // UI 打开界面时拉取暂存的发现列表（有序广播，结果回填给 UI）。
-                        if (ObservedReceiver.ACTION_PULL.equals(intent.getAction())) {
-                            flushPendingObserved(this, context);
-                            return;
-                        }
-                        String json = intent.getStringExtra(SeedlingBridge.EXTRA_CARD);
-                        if (json == null || json.isEmpty()) return;
-                        try {
-                            relay.applySeedling(json);
-                        } catch (RuntimeException error) {
-                            Log.w(TAG, "Could not apply fluid card", error);
-                        }
-                    }
-                };
-                IntentFilter fluidFilter = new IntentFilter(SeedlingBridge.ACTION_CARD);
-                fluidFilter.addAction(ObservedReceiver.ACTION_PULL);
-                appContext.registerReceiver(fluidReceiver,
-                        fluidFilter,
-                        Context.RECEIVER_EXPORTED);
-                Log.i(TAG, "Resync: fluid receiver registered (attempt " + attempt + ")");
-                // 接收器就绪，通知 SystemUI 侧所有探针重发当前快照。
-                // 首发广播如果撞上宿主重启窗口就永久丢了（探针只在文本变化时才播），
-                // 这一发补上——静止卡片也能在宿主就绪后立刻推表。
-                appContext.sendBroadcast(new Intent(SeedlingBridge.ACTION_RESYNC)
-                        .setPackage("com.android.systemui"));
-                Log.i(TAG, "Resync: broadcast sent to SystemUI");
-            } else {
-                // Application 还没建好。指数退避重试，最多 10 次。
-                // 不走 main.postDelayed：实测进程冷启动阶段该 Handler 的延时消息
-                // 会静默丢失（主线程 Looper 正常泵但回调永不到达），换裸线程睡眠重试。
-                if (attempt < 10) {
-                    long delay = Math.min(300L << attempt, 10_000L);
-                    if (attempt <= 3) Log.i(TAG, "Resync: app not ready, retry #" + (attempt + 1) + " in " + delay + "ms");
-                    Thread retry = new Thread(() -> {
-                        try {
-                            Thread.sleep(delay);
-                        } catch (InterruptedException interrupted) {
-                            return;
-                        }
-                        registerFluidReceiver(attempt + 1);
-                    }, "wristkit-fluid-register");
-                    retry.setDaemon(true);
-                    retry.start();
-                } else {
-                    Log.w(TAG, "Resync: app never became available");
-                }
-            }
-        } catch (Throwable error) {
-            Log.w(TAG, "Resync: register fluid receiver failed (attempt " + attempt + ")", error);
-        }
-    }
-
-    /**
-     * 把宿主侧暂存的发现列表回填给 UI（ACTION_PULL 有序广播的结果载荷）。
-     *
-     * <p>ColorOS 禁止宿主冷启动模块进程（Provider 与显式广播都被 oplus startup 拦），
-     * 入册数据只能等用户打开模块界面时交接：UI 发本拉取，宿主在这里应答。
-     * 暂存不清空——入册幂等，重复拉取无害，清了反而可能丢单。
-     */
-    private void flushPendingObserved(BroadcastReceiver receiver, Context context) {
-        try {
-            android.content.SharedPreferences pending =
-                    context.getSharedPreferences("wristkit_pending", Context.MODE_PRIVATE);
-            String raw = pending.getString("observed", null);
-            if (raw == null || raw.isEmpty()) return;
-            android.os.Bundle result = new android.os.Bundle();
-            result.putString(ObservedReceiver.EXTRA_ENTRIES, raw);
-            receiver.setResultExtras(result);
-        } catch (RuntimeException error) {
-            Log.w(TAG, "flush pending observed failed", error);
-        }
+        // ColorOS 流体云接收链已随 OPPO 系适配一并移除（小米侧走焦点通知）。
     }
 
     private void replayNotifications() {
@@ -310,17 +207,9 @@ public final class WristLiveBridge extends XposedModule {
                 // 未注册成功时注销会抛 IllegalArgumentException，忽略。
             }
         }
-        if (appContext != null && fluidReceiver != null) {
-            try {
-                appContext.unregisterReceiver(fluidReceiver);
-            } catch (RuntimeException ignored) {
-                // 未注册成功时注销会抛 IllegalArgumentException，忽略。
-            }
-        }
         currentListener = null;
         settingsObserver = null;
         configReceiver = null;
-        fluidReceiver = null;
         if (relay != null) relay.finishAll();
     }
 }

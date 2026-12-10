@@ -77,6 +77,7 @@ internal fun LinkageTabScreen(
             add("实况窗")
             if (showDnd) add("勿扰联动")
             if (showAlarm) add("闹钟联动")
+            if (SourceSettings.isSupportedPhone()) add("电量与睡眠")
         }
     }
 
@@ -91,7 +92,7 @@ internal fun LinkageTabScreen(
                     title = "手表联动总开关",
                     summary = when {
                         state.inProcessMode -> "内置版仅提供界面精简"
-                        !SourceSettings.isSupportedPhone() -> "仅支持小米系与 ColorOS 系手机"
+                        !SourceSettings.isSupportedPhone() -> "仅支持小米系手机"
                         state.loading -> "正在检查 Root 权限"
                         !state.rootAvailable -> "请授予 Root 权限"
                         !state.hostInstalled || !state.lsposed.isCoreReady -> "请安装华为运动健康并配置 LSPosed 作用域"
@@ -122,6 +123,7 @@ internal fun LinkageTabScreen(
                 when (tabs[selectedSubTab]) {
                     "实况窗" -> SuperIslandLiveSubTab(scrollModifier, bottomPadding, state, onOpenIslandSources, onRefreshState)
                     "勿扰联动" -> DndSyncSubTab(scrollModifier, bottomPadding, state, onRefreshState)
+                    "电量与睡眠" -> BatterySleepSubTab(scrollModifier, bottomPadding, onRefreshState)
                     else -> AlarmLinkageSubTab(scrollModifier, bottomPadding, state, onSetTargets)
                 }
             }
@@ -157,10 +159,9 @@ private fun LinkageBetaDialog(show: Boolean, onCancel: () -> Unit, onConfirm: ()
         Text("手表联动 Beta", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "仅供尝鲜。需要已 Root 且框架可用的小米系（HyperOS）或 ColorOS 系（OPPO / OnePlus / realme）手机，" +
+            text = "仅供尝鲜。需要已 Root 且框架可用的小米系（HyperOS）手机，" +
                 "并通过 LSPosed 启用模块。当前在 FIT 5 Pro 上验证。\n\n" +
-                "• 需要开启华为运动健康的通知使用权。\n" +
-                "• 勿扰联动与闹钟联动目前仅小米系提供，OPPO 系不展示对应入口。",
+                "• 需要开启华为运动健康的通知使用权。",
             style = MiuixTheme.textStyles.body2,
             modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
         )
@@ -241,14 +242,11 @@ private fun SuperIslandLiveSubTab(
         allSources.count { SourceSettings.enabled(context, it.pkg) }
     }
     val hasSystemCatalog = remember(allSources) { SourceSettings.hasXiaomiCatalog(context) }
-    val isColoros = remember { PlatformProfile.family() == PlatformProfile.Family.COLOROS }
     // 选项按机型能力显隐，而不是摆一个永远拿不到数据的开关。
-    // ColorOS 的系统电话未接入流体云，通话实况未验证且与华为健康自带的
-    // 来电提醒重叠——入口按平台隐藏（小米超级岛通话卡语义契合，保留）。
     val supportsMediaLive = remember { PlatformProfile.supportsMediaLive() }
     val supportsCallLive = remember { PlatformProfile.supportsCallLive() }
     val supportsCatalog = remember { PlatformProfile.hasSourceCatalog() }
-    val livePlatformName = if (isColoros) "流体云" else "超级岛"
+    val livePlatformName = "超级岛"
 
     LazyColumn(
         modifier = scrollModifier
@@ -335,7 +333,7 @@ private fun SuperIslandLiveSubTab(
                 if (supportsMediaLive) {
                     SuperSwitch(
                         title = "媒体播放实况",
-                        summary = if (isColoros) "转发哔哩哔哩/抖音/音乐播放卡到手表（探针采集）" else "转发媒体播放超级岛到手表",
+                        summary = "转发媒体播放超级岛到手表",
                         checked = syncMedia,
                         enabled = liveEnabled,
                         onCheckedChange = {
@@ -412,8 +410,7 @@ internal fun SuperIslandSourcesSubPage(
         list
     }
 
-    // 分类标签按平台改名：小米叫超级岛，ColorOS 叫流体云；媒体分类两个平台都可用。
-    val isColoros = remember { PlatformProfile.family() == PlatformProfile.Family.COLOROS }
+    // 分类标签：小米超级岛；媒体分类单独可选。
     // 官方模板适配全自动（后台建档+配对），不是用户可操作的选项——徽标与
     // 「官方模板」筛选都不展示；用户可感知的只有内容类型（媒体/通话）。
     val filterTabs = remember {
@@ -515,11 +512,7 @@ internal fun SuperIslandSourcesSubPage(
                     if (filteredSources.isEmpty()) {
                         BasicComponent(
                             title = "暂无匹配应用",
-                            summary = if (isColoros) {
-                                "请更换搜索关键词"
-                            } else {
-                                "请更换搜索关键词或在上一页刷新系统超级岛名单"
-                            }
+                            summary = "请更换搜索关键词或在上一页刷新系统超级岛名单"
                         )
                     } else {
                         filteredSources.forEach { src ->
@@ -591,14 +584,20 @@ private fun DndSyncSubTab(
         else -> ""
     }
     val lastSyncText = remember(lastDir, lastTime, lastState) {
-        if (lastDir != "watch_to_phone" || lastTime <= 0L) "暂无记录"
+        if (lastTime <= 0L || lastDir.isEmpty()) "暂无记录"
         else {
             val stateText = if (lastState == 1) "开启" else "关闭"
             val ts = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(lastTime))
-            "手机已$stateText · $ts"
+            when (lastDir) {
+                "watch_to_phone" -> "手机已$stateText · $ts"
+                "phone_to_watch" -> "手表已$stateText · $ts"
+                "phone_guard" -> "手表勿扰守护 $stateText · $ts"
+                else -> "暂无记录"
+            }
         }
     }
     val needsPolicyAccess = dndMode == SourceSettings.DND_WATCH_TO_PHONE
+            || dndMode == SourceSettings.DND_BIDIRECTIONAL
 
     LazyColumn(
         modifier = scrollModifier
@@ -647,10 +646,40 @@ private fun DndSyncSubTab(
                 SuperSwitch(
                     title = "手表同步勿扰至手机",
                     summary = "在手表切换免打扰，手机跟随",
-                    checked = dndMode == SourceSettings.DND_WATCH_TO_PHONE,
+                    checked = dndMode == SourceSettings.DND_WATCH_TO_PHONE
+                            || dndMode == SourceSettings.DND_BIDIRECTIONAL,
                     onCheckedChange = { checked ->
-                        val mode = if (checked) SourceSettings.DND_WATCH_TO_PHONE else SourceSettings.DND_OFF
-                        SourceSettings.setDndMode(context, mode)
+                        SourceSettings.setDndMode(
+                            context,
+                            when {
+                                checked && dndMode == SourceSettings.DND_PHONE_TO_WATCH ->
+                                    SourceSettings.DND_BIDIRECTIONAL
+                                checked -> SourceSettings.DND_WATCH_TO_PHONE
+                                dndMode == SourceSettings.DND_BIDIRECTIONAL ->
+                                    SourceSettings.DND_PHONE_TO_WATCH
+                                else -> SourceSettings.DND_OFF
+                            }
+                        )
+                        refreshLocal()
+                    }
+                )
+                SuperSwitch(
+                    title = "手机同步勿扰至手表",
+                    summary = "手机进入勿扰，手表跟随",
+                    checked = dndMode == SourceSettings.DND_PHONE_TO_WATCH
+                            || dndMode == SourceSettings.DND_BIDIRECTIONAL,
+                    onCheckedChange = { checked ->
+                        SourceSettings.setDndMode(
+                            context,
+                            when {
+                                checked && dndMode == SourceSettings.DND_WATCH_TO_PHONE ->
+                                    SourceSettings.DND_BIDIRECTIONAL
+                                checked -> SourceSettings.DND_PHONE_TO_WATCH
+                                dndMode == SourceSettings.DND_BIDIRECTIONAL ->
+                                    SourceSettings.DND_WATCH_TO_PHONE
+                                else -> SourceSettings.DND_OFF
+                            }
+                        )
                         refreshLocal()
                     }
                 )
@@ -836,4 +865,245 @@ internal fun openNotificationListenerSettings(context: Context) {
     }.onFailure {
         Toast.makeText(context, "无法打开通知使用权设置", Toast.LENGTH_SHORT).show()
     }
+}
+
+/**
+ * 电量双向提醒 + 入睡联动设置。
+ *
+ * 提醒与入睡联动都在华为健康 :PhoneService 内生效，这里只写配置，
+ * 由 SourceSettings Provider 下发给宿主进程。
+ */
+@Composable
+private fun BatterySleepSubTab(
+    scrollModifier: Modifier,
+    bottomPadding: Dp,
+    onRefreshState: () -> Unit
+) {
+    val context = LocalContext.current
+    var batteryEnabled by remember { mutableStateOf(SourceSettings.isBatteryEnabled(context)) }
+    var watchLow by remember { mutableStateOf(SourceSettings.isBatteryWatchLowEnabled(context)) }
+    var watchLowThreshold by remember { mutableIntStateOf(SourceSettings.getBatteryWatchLowThreshold(context)) }
+    var watchCharged by remember { mutableStateOf(SourceSettings.isBatteryWatchChargedEnabled(context)) }
+    var watchChargedThreshold by remember { mutableIntStateOf(SourceSettings.getBatteryWatchChargedThreshold(context)) }
+    var phoneLow by remember { mutableStateOf(SourceSettings.isBatteryPhoneLowEnabled(context)) }
+    var phoneLowThreshold by remember { mutableIntStateOf(SourceSettings.getBatteryPhoneLowThreshold(context)) }
+    var phoneFull by remember { mutableStateOf(SourceSettings.isBatteryPhoneFullEnabled(context)) }
+    var sleepOn by remember { mutableStateOf(SourceSettings.isSleepDndOnSleep(context)) }
+    var wakeOff by remember { mutableStateOf(SourceSettings.isSleepDndOffOnWake(context)) }
+    var pauseMedia by remember { mutableStateOf(SourceSettings.isSleepPauseMedia(context)) }
+
+    fun stepLow(current: Int, up: Boolean): Int {
+        val next = current + (if (up) 5 else -5)
+        return dev.wristkit.wristlink.BatteryAlertPolicy.clampLowThreshold(next)
+    }
+
+    fun stepCharge(current: Int, up: Boolean): Int {
+        val next = current + (if (up) 5 else -5)
+        return dev.wristkit.wristlink.BatteryAlertPolicy.clampChargeThreshold(next)
+    }
+
+    LazyColumn(
+        modifier = scrollModifier
+            .fillMaxSize()
+            .overScrollVertical(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
+    ) {
+        item { SmallTitle(text = "电量提醒") }
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                SuperSwitch(
+                    title = "电量提醒总开关",
+                    summary = "关闭后手表 / 手机两侧提醒全部停用",
+                    checked = batteryEnabled,
+                    onCheckedChange = {
+                        batteryEnabled = it
+                        SourceSettings.setBatteryEnabled(context, it)
+                        onRefreshState()
+                    }
+                )
+                SuperSwitch(
+                    title = "手表电量低时提醒手机",
+                    summary = "已连接且未充电时按阈值提醒一次",
+                    checked = watchLow && batteryEnabled,
+                    enabled = batteryEnabled,
+                    onCheckedChange = {
+                        watchLow = it
+                        SourceSettings.setBatteryWatchLowEnabled(context, it)
+                    }
+                )
+                ThresholdRow(
+                    title = "手表低电阈值",
+                    value = "$watchLowThreshold%",
+                    enabled = batteryEnabled && watchLow,
+                    onMinus = {
+                        watchLowThreshold = stepLow(watchLowThreshold, up = false)
+                        SourceSettings.setBatteryWatchLowThreshold(context, watchLowThreshold)
+                    },
+                    onPlus = {
+                        watchLowThreshold = stepLow(watchLowThreshold, up = true)
+                        SourceSettings.setBatteryWatchLowThreshold(context, watchLowThreshold)
+                    }
+                )
+                SuperSwitch(
+                    title = "手表充到阈值时提醒手机",
+                    summary = "默认关闭：华为健康自带满电提醒，开启后按阈值提醒",
+                    checked = watchCharged && batteryEnabled,
+                    enabled = batteryEnabled,
+                    onCheckedChange = {
+                        watchCharged = it
+                        SourceSettings.setBatteryWatchChargedEnabled(context, it)
+                    }
+                )
+                ThresholdRow(
+                    title = "手表充电阈值",
+                    value = "$watchChargedThreshold%",
+                    enabled = batteryEnabled && watchCharged,
+                    onMinus = {
+                        watchChargedThreshold = stepCharge(watchChargedThreshold, up = false)
+                        SourceSettings.setBatteryWatchChargedThreshold(context, watchChargedThreshold)
+                    },
+                    onPlus = {
+                        watchChargedThreshold = stepCharge(watchChargedThreshold, up = true)
+                        SourceSettings.setBatteryWatchChargedThreshold(context, watchChargedThreshold)
+                    }
+                )
+                SuperSwitch(
+                    title = "手机电量低时提醒手表",
+                    summary = "未插电时按阈值推送到手表",
+                    checked = phoneLow && batteryEnabled,
+                    enabled = batteryEnabled,
+                    onCheckedChange = {
+                        phoneLow = it
+                        SourceSettings.setBatteryPhoneLowEnabled(context, it)
+                    }
+                )
+                ThresholdRow(
+                    title = "手机低电阈值",
+                    value = "$phoneLowThreshold%",
+                    enabled = batteryEnabled && phoneLow,
+                    onMinus = {
+                        phoneLowThreshold = stepLow(phoneLowThreshold, up = false)
+                        SourceSettings.setBatteryPhoneLowThreshold(context, phoneLowThreshold)
+                    },
+                    onPlus = {
+                        phoneLowThreshold = stepLow(phoneLowThreshold, up = true)
+                        SourceSettings.setBatteryPhoneLowThreshold(context, phoneLowThreshold)
+                    }
+                )
+                SuperSwitch(
+                    title = "手机充满时提醒手表",
+                    summary = "真正满电才提醒，涓流 100% 不算",
+                    checked = phoneFull && batteryEnabled,
+                    enabled = batteryEnabled,
+                    onCheckedChange = {
+                        phoneFull = it
+                        SourceSettings.setBatteryPhoneFullEnabled(context, it)
+                    }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        item { SmallTitle(text = "入睡联动") }
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                SuperSwitch(
+                    title = "入睡自动开勿扰",
+                    summary = "手表判定入睡后，手机进入勿扰",
+                    checked = sleepOn,
+                    onCheckedChange = {
+                        sleepOn = it
+                        SourceSettings.setSleepDndOnSleep(context, it)
+                        onRefreshState()
+                    }
+                )
+                SuperSwitch(
+                    title = "醒来自动关勿扰",
+                    summary = "仅关闭入睡联动打开的勿扰，不动你手动开的",
+                    checked = wakeOff,
+                    onCheckedChange = {
+                        wakeOff = it
+                        SourceSettings.setSleepDndOffOnWake(context, it)
+                        onRefreshState()
+                    }
+                )
+                SuperSwitch(
+                    title = "入睡时暂停媒体播放",
+                    summary = "发一次暂停键，30 秒冷却，通话中不打断",
+                    checked = pauseMedia,
+                    onCheckedChange = {
+                        pauseMedia = it
+                        SourceSettings.setSleepPauseMedia(context, it)
+                    }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        item {
+            SectionCard(
+                modifier = Modifier.padding(horizontal = 12.dp)
+            ) {
+                ActionButton(
+                    text = "读取当前手表状态",
+                    onClick = {
+                        dev.wristkit.wristlink.WatchStatusQuery.query(context) { result ->
+                            if (result != null && result.battery() >= 0) {
+                                dev.wristkit.wristlink.WatchStatusQuery.store(context, result)
+                                dev.wristkit.wristlink.WatchBatteryWidget.requestUpdate(context)
+                                dev.wristkit.wristlink.WatchBatteryTileService.requestUpdate(context)
+                                Toast.makeText(
+                                    context,
+                                    "手表电量 ${result.battery()}%" +
+                                        (if (result.charging()) "（充电中）" else "") +
+                                        " · " + dev.wristkit.wristlink.WatchStatusCache.timeLabel(result.at()),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "读取失败：华为运动健康 :PhoneService 未应答",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThresholdRow(
+    title: String,
+    value: String,
+    enabled: Boolean,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    BasicComponent(
+        title = title,
+        summary = "步进 5%",
+        endActions = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton(text = "-", onClick = onMinus, enabled = enabled, modifier = Modifier.height(32.dp))
+                Text(
+                    text = value,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    style = MiuixTheme.textStyles.body2,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                ActionButton(text = "+", onClick = onPlus, enabled = enabled, modifier = Modifier.height(32.dp))
+            }
+        }
+    )
 }

@@ -34,10 +34,10 @@ public final class SourceSettings extends ContentProvider {
     /**
      * 配置推送广播。
      *
-     * <p>ColorOS 上 {@code com.huawei.health} 的 targetSdk 是 35，受 Android 11+
-     * 包可见性限制，它在 PackageManager 层根本解析不到本应用的 Provider
-     * （表现为 {@code Failed to find provider info}）。Provider 这条路只能作为
-     * 兜底，真正可靠的配置下发是这条广播：界面侧每次改动主动推给宿主进程，
+     * <p>宿主 {@code com.huawei.health} 的 targetSdk 是 35，受 Android 11+
+     * 包可见性限制，在 PackageManager 层可能解析不到本应用的 Provider
+     * （表现为 {@code Failed to find provider info}）。Provider 这条路作为
+     * 兜底，最可靠的配置下发是这条广播：界面侧每次改动主动推给宿主进程，
      * 宿主在 {@code :DaemonService} 里动态注册接收器接住。
      */
     public static final String ACTION_PUSH_CONFIG = "dev.wristkit.PUSH_CONFIG";
@@ -50,9 +50,8 @@ public final class SourceSettings extends ContentProvider {
     public static final int FOCUS = 1;
     public static final int MEDIA = 2;
     public static final int CALL = 4;
+    /** 来源分组：运行中自动发现（小米焦点通知）。 */
     public static final int OBSERVED = 8;
-    /** 系统发现：装有 Seedling SDK 标记（Provider/Intent）的流体云能力应用。 */
-    public static final int SYSTEM = 16;
 
     public static final int DND_OFF = 0;
     public static final int DND_BIDIRECTIONAL = 1;
@@ -65,7 +64,7 @@ public final class SourceSettings extends ContentProvider {
     private static final String KEY_LIVE_SYNC_CALL = "live.sync_call";
     /**
      * 宽松来源模式：把「用户已勾选来源」的常驻通知也当作实况候选。
-     * Android 16 之前的 ColorOS 流体云不带原生提升标记，只能靠这条路径识别。
+     * 没有原生提升标记的旧版实况通知只能靠这条路径识别。
      */
 
     /**
@@ -118,7 +117,7 @@ public final class SourceSettings extends ContentProvider {
     /**
      * 通知宿主「配置变了」：本地观察者 + 广播推送。
      *
-     * <p>广播是 ColorOS 上唯一真正到达宿主进程的路径，见
+     * <p>广播是包可见性受限时唯一真正到达宿主进程的路径，见
      * {@link #ACTION_PUSH_CONFIG} 的说明。
      */
     private static void publish(Context context) {
@@ -140,33 +139,6 @@ public final class SourceSettings extends ContentProvider {
         if (context == null) return;
         try {
             Bundle config = new Bundle();
-            // 官方卡包档案随配置下发，宿主侧字段级映射即时升级，不依赖编译期写死。
-            // 扫描较重（root tar 36MB 解析）不能卡 UI 线程：有缓存先随包下发，
-            // 后台线程做指纹节流重扫；首次无缓存时扫完补推一次（递归深度 1）。
-            try {
-                String profiles = UpkProfileScanner.profiles(context);
-                boolean hadCache = profiles != null && !profiles.isEmpty();
-                if (hadCache) {
-                    if (profiles.length() > 400_000) {
-                        int cut = profiles.lastIndexOf('}');
-                        profiles = cut > 0 ? profiles.substring(0, cut + 1) : null;
-                    }
-                    if (profiles != null) config.putString("profiles", profiles);
-                }
-                final android.content.Context app = context.getApplicationContext();
-                new Thread(() -> {
-                    try {
-                        UpkProfileScanner.scanIfNeeded(app);
-                        if (!hadCache) {
-                            String fresh = UpkProfileScanner.profiles(app);
-                            if (fresh != null && !fresh.isEmpty()) pushConfig(app);
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }, "upk-scan").start();
-            } catch (Throwable profileError) {
-                android.util.Log.w("SourceSettings", "profile scan skipped", profileError);
-            }
             config.putBoolean("liveEnabled", isLinkageEnabled(context) && isLiveEnabled(context));
             config.putBoolean("syncAllFocus", isSyncAllFocus(context));
             config.putBoolean("syncMedia", isSyncMedia(context));
@@ -203,10 +175,10 @@ public final class SourceSettings extends ContentProvider {
     /**
      * 把「勾选了、但不在系统来源清单里」的包补进启用列表。
      *
-     * <p>ColorOS 没有可枚举的流体云来源目录（{@link #list} 依赖小米的焦点通知分组），
-     * 于是 {@code list()} 里没有时钟这类实际在推卡的包。只按 {@code list()} 生成
-     * {@code enabledPackages}，推给宿主后会把所有源都判成「未启用」，卡片被整体过滤。
-     * 这里以 SharedPreferences 里的真实勾选状态为准补齐——那正是 {@link #enabled} 读的地方。
+     * <p>{@link #list} 依赖小米焦点通知分组，可能漏掉实际在推卡的包。
+     * 只按 {@code list()} 生成 {@code enabledPackages}，推给宿主后会把漏掉的源
+     * 判成「未启用」，卡片被整体过滤。这里以 SharedPreferences 里的真实勾选状态
+     * 为准补齐——那正是 {@link #enabled} 读的地方。
      */
     private static void appendMissingEnabled(Context context,
                                              java.util.List<String> packages,
@@ -260,8 +232,8 @@ public final class SourceSettings extends ContentProvider {
      * <p>不能直接用 {@link android.content.ContentResolver#call(Uri, String, String, Bundle)}：
      * 该方法只查询调用方进程内已缓存的 Provider 句柄，句柄不存在时直接抛
      * {@code IllegalArgumentException: Unknown authority}，不会主动拉取。
-     * 被 hook 的宿主进程（如 com.huawei.health:DaemonService）在 ColorOS 上首次调用
-     * 时就没有缓存句柄，表现为联动全部静默失效。这里显式获取客户端句柄。
+     * 被 hook 的宿主进程（如 com.huawei.health:DaemonService）首次调用时
+     * 可能没有缓存句柄，表现为联动全部静默失效。这里显式获取客户端句柄。
      *
      * @return Provider 返回的 Bundle；无法获取或调用失败时返回 null，由调用方记录诊断。
      */
@@ -272,8 +244,8 @@ public final class SourceSettings extends ContentProvider {
         try {
             client = context.getContentResolver().acquireContentProviderClient(URI);
             if (client == null) {
-                // ColorOS 的 OplusAppStartupManager 会阻止「其它应用拉起本模块」，
-                // 这里每收一条通知都会失败，日志必须限流，否则刷满 logcat。
+                // 宿主拉不起本模块进程时这里每条通知都会失败，日志必须限流，
+                // 否则刷满 logcat。
                 long now = android.os.SystemClock.elapsedRealtime();
                 if (now - unreachableLoggedAt > 30_000L) {
                     unreachableLoggedAt = now;
@@ -306,6 +278,112 @@ public final class SourceSettings extends ContentProvider {
         prefs(context).edit().putBoolean("calendar.alarm_enabled", enabled).apply();
     }
 
+    // —— 电量提醒（手机 ↔ 手表）——
+
+    public static boolean isBatteryEnabled(Context context) {
+        return prefs(context).getBoolean("battery.enabled", true);
+    }
+
+    public static void setBatteryEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("battery.enabled", enabled).apply();
+        publish(context);
+    }
+
+    public static boolean isBatteryWatchLowEnabled(Context context) {
+        return prefs(context).getBoolean("battery.watch_low_enabled", true);
+    }
+
+    public static void setBatteryWatchLowEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("battery.watch_low_enabled", enabled).apply();
+        publish(context);
+    }
+
+    public static int getBatteryWatchLowThreshold(Context context) {
+        return prefs(context).getInt("battery.watch_low_threshold", 20);
+    }
+
+    public static void setBatteryWatchLowThreshold(Context context, int percent) {
+        prefs(context).edit().putInt("battery.watch_low_threshold",
+                dev.wristkit.wristlink.BatteryAlertPolicy.clampLowThreshold(percent)).apply();
+        publish(context);
+    }
+
+    public static boolean isBatteryWatchChargedEnabled(Context context) {
+        return prefs(context).getBoolean("battery.watch_charged_enabled", false);
+    }
+
+    public static void setBatteryWatchChargedEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("battery.watch_charged_enabled", enabled).apply();
+        publish(context);
+    }
+
+    public static int getBatteryWatchChargedThreshold(Context context) {
+        return prefs(context).getInt("battery.watch_charged_threshold", 100);
+    }
+
+    public static void setBatteryWatchChargedThreshold(Context context, int percent) {
+        prefs(context).edit().putInt("battery.watch_charged_threshold",
+                dev.wristkit.wristlink.BatteryAlertPolicy.clampChargeThreshold(percent)).apply();
+        publish(context);
+    }
+
+    public static boolean isBatteryPhoneLowEnabled(Context context) {
+        return prefs(context).getBoolean("battery.phone_low_enabled", true);
+    }
+
+    public static void setBatteryPhoneLowEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("battery.phone_low_enabled", enabled).apply();
+        publish(context);
+    }
+
+    public static int getBatteryPhoneLowThreshold(Context context) {
+        return prefs(context).getInt("battery.phone_low_threshold", 20);
+    }
+
+    public static void setBatteryPhoneLowThreshold(Context context, int percent) {
+        prefs(context).edit().putInt("battery.phone_low_threshold",
+                dev.wristkit.wristlink.BatteryAlertPolicy.clampLowThreshold(percent)).apply();
+        publish(context);
+    }
+
+    public static boolean isBatteryPhoneFullEnabled(Context context) {
+        return prefs(context).getBoolean("battery.phone_full_enabled", true);
+    }
+
+    public static void setBatteryPhoneFullEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("battery.phone_full_enabled", enabled).apply();
+        publish(context);
+    }
+
+    // —— 入睡联动 ——
+
+    public static boolean isSleepDndOnSleep(Context context) {
+        return prefs(context).getBoolean("sleep.dnd_on_sleep", false);
+    }
+
+    public static void setSleepDndOnSleep(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("sleep.dnd_on_sleep", enabled).apply();
+        publish(context);
+    }
+
+    public static boolean isSleepDndOffOnWake(Context context) {
+        return prefs(context).getBoolean("sleep.dnd_off_on_wake", false);
+    }
+
+    public static void setSleepDndOffOnWake(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("sleep.dnd_off_on_wake", enabled).apply();
+        publish(context);
+    }
+
+    public static boolean isSleepPauseMedia(Context context) {
+        return prefs(context).getBoolean("sleep.pause_media", false);
+    }
+
+    public static void setSleepPauseMedia(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("sleep.pause_media", enabled).apply();
+        publish(context);
+    }
+
     public static boolean sendsToWatch(int mode) {
         return mode == DND_BIDIRECTIONAL || mode == DND_PHONE_TO_WATCH;
     }
@@ -326,11 +404,8 @@ public final class SourceSettings extends ContentProvider {
     }
 
     /**
-     * ColorOS 流体云常见来源应用预置名单。
-     *
-     * <p>注意：ColorOS 的流体云由场景服务（{@code com.coloros.sceneservice}）代发，
-     * 应用只提供数据。这里列的是数据来源应用，不是代发方。任何被探针捕获的新应用
-     * 会自动进 OBSERVED 分组，不需要手动维护这个列表。
+     * 实况窗常见来源应用预置名单（外卖 / 出行 / 快递等）。
+     * 小米超级岛新出现的来源会按焦点通知自动入册，无需手动维护。
      */
     private static final String[] ORIGINAL_PACKAGES = {
             "com.sankuai.meituan",
@@ -344,9 +419,7 @@ public final class SourceSettings extends ContentProvider {
             "com.MobileTicket",
             "ctrip.android.view",
             "com.cainiao.wireless",
-            "com.sf.activity",
-            "com.coloros.alarmclock",
-            "com.coloros.weather2"
+            "com.sf.activity"
     };
     private static final String[] ORIGINAL_LABELS = {
             "美团",
@@ -361,12 +434,10 @@ public final class SourceSettings extends ContentProvider {
             "铁路12306",
             "携程旅行",
             "菜鸟",
-            "顺丰速运",
-            "时钟",
-            "天气"
+            "顺丰速运"
     };
 
-    /** 媒体播放类来源：卡片走 media.seedling.client（无通知载体），单独一组便于勾选。 */
+    /** 媒体播放类来源：卡片无通知载体，单独一组便于勾选。 */
     private static final String[] MEDIA_PACKAGES = {
             "tv.danmaku.bili",
             "com.ss.android.ugc.aweme",
@@ -419,91 +490,11 @@ public final class SourceSettings extends ContentProvider {
                 merge(sources, MEDIA_PACKAGES[i], MEDIA_LABELS[i], MEDIA);
             }
         }
-        for (int category : new int[]{FOCUS, MEDIA, CALL, SYSTEM, OBSERVED}) {
+        for (int category : new int[]{FOCUS, MEDIA, CALL, OBSERVED}) {
             JSONObject group = readGroup(context, category);
             group.keys().forEachRemaining(pkg -> merge(sources, pkg, group.optString(pkg, pkg), category));
         }
         return sources;
-    }
-
-    /**
-     * 系统发现：扫 PackageManager 里带 Seedling SDK 标记的应用。
-     *
-     * <p>ColorOS 流体云能力应用会在清单里声明 {@code *SeedlingCardWidgetProvider}
-     * Provider 或 {@code com.oplus.seedling.action.SEEDLING_CARD} Intent——这是应用
-     * 自己集成流体云 SDK 的痕迹，比「等卡片出现才进 OBSERVED」更早一步。实测扫到
-     * 录音机、日历、文件管理、时钟、天气、抖音、支付宝、大麦、便签、钱包、音乐等
-     * 一批不在预置名单里的应用。结果写进 SYSTEM 分组，UI 标签显示「系统识别」。
-     *
-     * <p>注意：场景服务代发的应用（京东/美团/饿了么这类无 SDK 标记、数据经
-     * {@code com.coloros.sceneservice} 代发的）扫不到，仍靠 OBSERVED 或预置名单。
-     */
-    public static void discoverSystemSources(Context context) {
-        if (context == null) return;
-        // 全量扫包较重，24 小时节流一次；已有结果时不阻塞启动。
-        long last = prefs(context).getLong("system.discovered_at", 0);
-        if (SystemClock.elapsedRealtime() - last < 24 * 3600_000L
-                && readGroup(context, SYSTEM).length() > 0) {
-            return;
-        }
-        try {
-            android.content.pm.PackageManager pm = context.getPackageManager();
-            Map<String, String> found = new LinkedHashMap<>();
-            // 标准 Intent：SEEDLING_CARD / SEEDLING_CARD_UPDATE。
-            for (String action : new String[]{
-                    "com.oplus.seedling.action.SEEDLING_CARD",
-                    "com.oplus.seedling.action.SEEDLING_SERVICE",
-                    "oplus.intent.action.SEEDLING_CARD_UPDATE"}) {
-                for (android.content.pm.ResolveInfo ri :
-                        pm.queryBroadcastReceivers(new Intent(action), 0)) {
-                    if (ri.activityInfo != null) markFound(pm, found, ri.activityInfo.packageName);
-                }
-                for (android.content.pm.ResolveInfo ri :
-                        pm.queryIntentServices(new Intent(action), 0)) {
-                    if (ri.serviceInfo != null) markFound(pm, found, ri.serviceInfo.packageName);
-                }
-            }
-            // Provider 类名兜底：录音机用自定义 Action（oplus.intent.action.xxx.SEEDLING_CARD），
-            // Intent 扫不到，但 Provider 名一定含 Seedling。
-            for (android.content.pm.PackageInfo pi :
-                    pm.getInstalledPackages(android.content.pm.PackageManager.GET_PROVIDERS)) {
-                if (pi.providers == null) continue;
-                for (android.content.pm.ProviderInfo provider : pi.providers) {
-                    String name = provider.name != null ? provider.name : "";
-                    if (name.contains("Seedling") || name.contains("seedling")) {
-                        markFound(pm, found, pi.packageName);
-                        break;
-                    }
-                }
-            }
-            found.remove(context.getPackageName());
-            if (found.isEmpty()) return;
-            JSONObject group = new JSONObject();
-            for (Map.Entry<String, String> entry : found.entrySet()) {
-                group.put(entry.getKey(), entry.getValue());
-            }
-            prefs(context).edit().putString("catalog." + SYSTEM, group.toString())
-                    .putLong("system.discovered_at", SystemClock.elapsedRealtime()).apply();
-            android.util.Log.i("SourceSettings", "system discovery found " + found.size()
-                    + " seedling-capable apps");
-        } catch (Throwable error) {
-            android.util.Log.w("SourceSettings", "system discovery failed", error);
-        }
-    }
-
-    private static void markFound(android.content.pm.PackageManager pm,
-                                  Map<String, String> found, String pkg) {
-        if (pkg == null || found.containsKey(pkg)) return;
-        // 无桌面图标的是系统服务进程（pantanal.ums/metis/sceneservice 这类），
-        // 不是用户可选的来源应用，过滤掉避免名单噪音。
-        if (pm.getLaunchIntentForPackage(pkg) == null) return;
-        CharSequence label = null;
-        try {
-            label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
-        } catch (Throwable ignored) {
-            // 卸载竞态等，用包名兜底。
-        }
-        found.put(pkg, label == null || label.length() == 0 ? pkg : label.toString());
     }
 
     public static int catalogCount(Context context) {
@@ -546,7 +537,7 @@ public final class SourceSettings extends ContentProvider {
      * 预勾选只是「初始值」，之后一切以用户开关为准（关闭过就不会被重新打开）。
      */
     private static final String[] DEFAULT_ENABLED = {
-            "com.coloros.alarmclock", "com.oplus.alarmclock", "com.android.deskclock",
+            "com.android.deskclock",
             "com.jingdong.app.mall", "com.sankuai.meituan", "me.ele",
             "com.sdu.didi.psenger", "com.autonavi.minimap"
     };
@@ -668,13 +659,18 @@ public final class SourceSettings extends ContentProvider {
         return isLinkageEnabled(context) ? getDndPreference(context) : DND_OFF;
     }
 
+    private static boolean isValidDndMode(int mode) {
+        return mode == DND_OFF || mode == DND_BIDIRECTIONAL
+                || mode == DND_PHONE_TO_WATCH || mode == DND_WATCH_TO_PHONE;
+    }
+
     public static int getDndPreference(Context context) {
         int mode = prefs(context).getInt(KEY_DND_MODE, DND_OFF);
-        return sendsToPhone(mode) ? DND_WATCH_TO_PHONE : DND_OFF;
+        return isValidDndMode(mode) ? mode : DND_OFF;
     }
 
     public static void setDndMode(Context context, int mode) {
-        int safe = sendsToPhone(mode) ? DND_WATCH_TO_PHONE : DND_OFF;
+        int safe = isValidDndMode(mode) ? mode : DND_OFF;
         prefs(context).edit().putInt(KEY_DND_MODE, safe).remove(KEY_DND_STATUS).apply();
     }
 
@@ -758,9 +754,7 @@ public final class SourceSettings extends ContentProvider {
                     if (!validPackage(arg)) return result;
                     if (cachedCatalog == null) cachedCatalog = list(context);
                     Source known = cachedCatalog.get(arg);
-                    String observedSid = extras == null ? null : extras.getString("sid", null);
-                    if (known == null && extras != null && extras.getBoolean("observed")
-                            && hasOfficialCard(context, observedSid)) {
+                    if (known == null && extras != null && extras.getBoolean("observed")) {
                         JSONObject group = readGroup(context, OBSERVED);
                         try {
                             // 满员淘汰最早入册的一条（JSONObject 用 LinkedHashMap
@@ -770,9 +764,6 @@ public final class SourceSettings extends ContentProvider {
                             prefs(context).edit().putString("catalog." + OBSERVED, group.toString()).apply();
                             cachedCatalog = null;
                         } catch (JSONException ignored) { }
-                        if (observedSid != null && !observedSid.isEmpty()) {
-                            rememberPairing(context, observedSid, arg);
-                        }
                     }
                     result.putBoolean("liveEnabled", isLinkageEnabled(context) && isLiveEnabled(context));
                     result.putBoolean("syncAllFocus", isSyncAllFocus(context));
@@ -786,6 +777,22 @@ public final class SourceSettings extends ContentProvider {
                 }
                 case "calendar_config":
                     result.putBoolean("enabled", isLinkageEnabled(context) && isCalendarAlarmEnabled(context));
+                    return result;
+                case "battery_config":
+                    result.putBoolean("battery_enabled", isBatteryEnabled(context));
+                    result.putBoolean("watch_low_enabled", isBatteryWatchLowEnabled(context));
+                    result.putInt("watch_low_threshold", getBatteryWatchLowThreshold(context));
+                    result.putBoolean("watch_charged_enabled", isBatteryWatchChargedEnabled(context));
+                    result.putInt("watch_charged_threshold", getBatteryWatchChargedThreshold(context));
+                    result.putBoolean("phone_low_enabled", isBatteryPhoneLowEnabled(context));
+                    result.putInt("phone_low_threshold", getBatteryPhoneLowThreshold(context));
+                    result.putBoolean("phone_full_enabled", isBatteryPhoneFullEnabled(context));
+                    return result;
+                case "sleep_config":
+                    result.putBoolean("linkage_enabled", isLinkageEnabled(context));
+                    result.putBoolean("sleep_dnd_on_sleep", isSleepDndOnSleep(context));
+                    result.putBoolean("sleep_dnd_off_on_wake", isSleepDndOffOnWake(context));
+                    result.putBoolean("sleep_pause_media", isSleepPauseMedia(context));
                     return result;
                 case "dnd_config":
                     result.putInt("mode", getDndMode(context));
@@ -903,119 +910,8 @@ public final class SourceSettings extends ContentProvider {
         }
     }
 
-    /**
-     * 进程内直接写入 OBSERVED 分组。
-     *
-     * <p>宿主（com.huawei.health）在 ColorOS 上拉不起本模块的 Provider 进程
-     * （OplusAppStartupManager 限制），{@link #callHost} 的 {@code status} 入册
-     * 路径会静默失败。宿主改发 {@link ObservedReceiver#ACTION_OBSERVED} 广播，
-     * 由模块自己的接收器调本方法落盘。语义与 Provider 的 {@code status} 路径一致：
-     * 已在任何分组的不重复入册，上限 512。
-     */
-    public static void markObservedLocal(Context context, String pkg, String label) {
-        markObservedLocal(context, pkg, label, null);
-    }
-
-    /**
-     * 带卡片身份的入册：顺手记录 sid→pkg 配对。upk 官方模板不含来源包名，
-     * 配对只能靠运行时数据事件（ui_data options 的 dataSourcePkgName）学习——
-     * 学到的配对是「应用名单 × 官方模板」两个目录的连接器，UI 用它给应用
-     * 标注「官方卡 N 张」徽标。
-     */
-    public static void markObservedLocal(Context context, String pkg, String label, String sid) {
-        if (context == null || !validPackage(pkg)) return;
-        try {
-            // 纵深防御：只登记真实安装的应用。正常链路的来源包名全部来自
-            // 系统实际推卡；伪造广播或卸载残留的包名（如调试期假包）不进名单、
-            // 不进 sid 配对表。
-            if (!isInstalled(context, pkg)) {
-                android.util.Log.i("SourceSettings", "observed skip (not installed) pkg=" + pkg);
-                return;
-            }
-            // 官方模板准入：「有的添加、没有的不添加」。卡片 serviceId 必须在
-            // upk 动态档案表里（=该卡有官方渲染模板、字段语义可精确映射）才
-            // 入册应用名单；无模板的降级文本卡来源不入册，避免名单被污染。
-            // sid 缺失（旧版宿主广播兼容）按放行处理。
-            if (!hasOfficialCard(context, sid)) {
-                android.util.Log.i("SourceSettings",
-                        "observed skip (no official card) pkg=" + pkg + " sid=" + sid);
-                return;
-            }
-            if (!list(context).containsKey(pkg)) {
-                JSONObject group = readGroup(context, OBSERVED);
-                // 满员淘汰最旧（插入序头部），新发现不被永久挡死。
-                while (group.length() >= 512) group.remove(group.keys().next());
-                String name = (label == null || label.isEmpty() || label.length() > 120) ? pkg : label;
-                group.put(pkg, name);
-                prefs(context).edit().putString("catalog." + OBSERVED, group.toString()).apply();
-                android.util.Log.i("SourceSettings", "observed local pkg=" + pkg + " label=" + name);
-            }
-            if (sid != null && !sid.isEmpty()) rememberPairing(context, sid, pkg);
-        } catch (JSONException | RuntimeException error) {
-            android.util.Log.w("SourceSettings", "markObservedLocal failed", error);
-        }
-    }
-
-    /** 官方卡 sid 集合缓存：档案 JSON 较大（113 卡），60 秒内不重复解析。 */
-    private static volatile java.util.Set<String> officialSids = null;
-    private static volatile long officialSidsAt = 0L;
-
-    /**
-     * 判断卡片是否拥有官方 upk 模板。档案由 UpkProfileScanner 扫描 ums
-     * 商店生成（同进程 prefs），模板更新后 60 秒内自动跟上。
-     */
-    private static boolean hasOfficialCard(Context context, String sid) {
-        if (sid == null || sid.isEmpty()) return true; // 无身份不拦（兼容旧宿主）
-        long now = System.currentTimeMillis();
-        java.util.Set<String> cached = officialSids;
-        if (cached == null || now - officialSidsAt > 60_000L) {
-            java.util.Set<String> sids = new java.util.HashSet<>();
-            try {
-                String json = context.getSharedPreferences("wristkit_upk", Context.MODE_PRIVATE)
-                        .getString("profiles", null);
-                if (json != null) {
-                    JSONObject root = new JSONObject(json);
-                    java.util.Iterator<String> keys = root.keys();
-                    while (keys.hasNext()) sids.add(keys.next());
-                }
-            } catch (JSONException | RuntimeException ignored) {
-                // 档案缺失时放行：扫描器还没跑过（首启）不该挡住来源发现。
-            }
-            officialSids = sids;
-            officialSidsAt = now;
-            return sids.contains(sid);
-        }
-        return cached.contains(sid);
-    }
-
-    /** sid→pkg 配对落盘（上限 256 条，超过丢最旧）。 */
-    private static void rememberPairing(Context context, String sid, String pkg) {
-        try {
-            JSONObject pairs = new JSONObject(
-                    prefs(context).getString("sid_pairs", "{}"));
-            if (pkg.equals(pairs.optString(sid, ""))) return;
-            while (pairs.length() >= 256) pairs.remove(pairs.keys().next());
-            pairs.put(sid, pkg);
-            prefs(context).edit().putString("sid_pairs", pairs.toString()).apply();
-        } catch (JSONException | RuntimeException error) {
-            android.util.Log.w("SourceSettings", "rememberPairing failed", error);
-        }
-    }
-
     private static boolean validPackage(String name) {
         return name != null && name.length() <= 180 && name.matches("[A-Za-z][A-Za-z0-9_.]+");
-    }
-
-    /** 包名是否真实安装在系统上（防伪造来源污染名单）。 */
-    private static boolean isInstalled(Context context, String pkg) {
-        try {
-            context.getPackageManager().getPackageInfo(pkg, 0);
-            return true;
-        } catch (android.content.pm.PackageManager.NameNotFoundException missing) {
-            return false;
-        } catch (RuntimeException error) {
-            return true; // pm 异常不误拦真实来源
-        }
     }
 
     @Override public Cursor query(Uri uri, String[] p, String s, String[] a, String sort) { return null; }

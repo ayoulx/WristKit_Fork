@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 腕刻 WristKit 启动图标背景（本地 wristkit_icon 底色）。 -->
+<resources>
+    <color name="ic_launcher_bg">#090F13</color>
+</resources>

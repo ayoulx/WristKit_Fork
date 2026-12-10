@@ -124,9 +124,8 @@ internal fun OnboardingCheckDialog(
             }
 
             if (!state.inProcessMode) {
-                // 平台措辞：小米=超级岛焦点通知，ColorOS=流体云卡片。别在一加上说「小米超级岛」。
-                val liveSourceName = if (PlatformProfile.hasSourceCatalog()) "超级岛焦点通知" else "流体云卡片"
-                val liveShortName = if (PlatformProfile.hasSourceCatalog()) "超级岛" else "流体云"
+                val liveSourceName = "超级岛焦点通知"
+                val liveShortName = "超级岛"
                 HomeDocksBanner(
                     title = if (state.healthNotificationListenerEnabled) {
                         "运动健康通知使用权已开启"
@@ -163,7 +162,7 @@ internal fun OnboardingCheckDialog(
                     }
                 )
 
-                // 勿扰联动仅小米系提供，OPPO 系隐藏该权限项。
+                // 勿扰联动仅小米系提供。
                 if (PlatformProfile.supportsDndLinkage()) {
                     val dndAndNotifOk = state.dndPolicyGranted
                     HomeDocksBanner(

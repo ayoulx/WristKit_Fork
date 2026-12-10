@@ -26,6 +26,7 @@ public final class CalendarAlarmBridge {
     private static final String HOST = "com.huawei.health";
     private static final String EVENT = "dev.wristkit.action.CALENDAR_ALARM";
     private static final String CLOCK_EVENT = "bridge.watchlink.hyperos.CLOCK_EVENT";
+    private static final String WATCH_ACTION = "bridge.watchlink.hyperos.WATCH_ACTION";
     private static final String TAG = "FitCalendarAlarm";
     private static final long MAX_AGE = 10 * 60_000L;
 
@@ -42,6 +43,8 @@ public final class CalendarAlarmBridge {
         class Session {
             Context context;
             Intent opened;
+            Object activeKlaxon;
+            BroadcastReceiver replyReceiver;
 
             void send(int operation) {
                 if (opened == null) return;
@@ -53,19 +56,72 @@ public final class CalendarAlarmBridge {
                     LinkageDiagnostics.failure("CALENDAR_BROADCAST_FAILED", error);
                     Log.w(TAG, "Could not relay calendar alarm", error);
                 }
-                if (operation == 2) opened = null;
+                if (operation == 2) {
+                    opened = null;
+                    activeKlaxon = null;
+                }
             }
 
-            void open(Context app) {
+            void open(Context app, Object klaxonInstance) {
                 if (opened != null) return;
                 context = app.getApplicationContext();
+                activeKlaxon = klaxonInstance;
                 opened = new Intent(EVENT).setPackage(HOST).addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
                         .putExtra("id", ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE))
                         .putExtra("token", UUID.randomUUID().toString())
                         .putExtra("born", SystemClock.elapsedRealtime())
                         .putExtra("time", System.currentTimeMillis());
+                registerReplyReceiver();
                 LinkageDiagnostics.mark("CALENDAR_CAPTURED");
                 send(1);
+            }
+
+            /**
+             * 手表上的「关闭 / 延后」回传到日历进程后在这里落地。日历没有独立的
+             * 延后 API，两个动作都以停响（stop 钩子会顺带发 close）收尾。
+             */
+            void applyWatchAction(int operation) {
+                if (opened == null || (operation != 3 && operation != 4)) return;
+                Object klaxonInstance = activeKlaxon;
+                if (klaxonInstance != null) {
+                    try {
+                        stop.invoke(klaxonInstance);
+                        LinkageDiagnostics.mark("CALENDAR_WATCH_ACTION_APPLIED");
+                    } catch (ReflectiveOperationException | RuntimeException error) {
+                        LinkageDiagnostics.failure("CALENDAR_WATCH_ACTION_FAILED", error);
+                        Log.w(TAG, "Could not stop calendar alarm from watch action", error);
+                        send(2);
+                    }
+                } else {
+                    send(2);
+                }
+            }
+
+            private void registerReplyReceiver() {
+                if (replyReceiver != null) return;
+                replyReceiver = new BroadcastReceiver() {
+                    @Override public void onReceive(Context receiverContext, Intent intent) {
+                        // 只认华为健康回传的手表动作（shareIdentity 可得发送方）。
+                        if (getSentFromUid() < 10_000 || !HOST.equals(getSentFromPackage())) return;
+                        Intent current = opened;
+                        if (current == null) return;
+                        String token = intent.getStringExtra("token");
+                        long born = intent.getLongExtra("born", 0L);
+                        if (!current.getStringExtra("token").equals(token)
+                                || current.getLongExtra("born", 0L) != born) return;
+                        int operation = intent.getIntExtra("op", 0);
+                        main.post(() -> applyWatchAction(operation));
+                    }
+                };
+                try {
+                    context.registerReceiver(replyReceiver, new IntentFilter(WATCH_ACTION),
+                            Context.RECEIVER_EXPORTED);
+                    LinkageDiagnostics.mark("CALENDAR_REPLY_READY");
+                } catch (RuntimeException error) {
+                    replyReceiver = null;
+                    LinkageDiagnostics.failure("CALENDAR_REPLY_REGISTER_FAILED", error);
+                    Log.w(TAG, "Could not register calendar watch-action receiver", error);
+                }
             }
         }
         Session session = new Session();
@@ -74,7 +130,10 @@ public final class CalendarAlarmBridge {
                     Object result = chain.proceed();
                     Context app = (Context) chain.getArg(0);
                     MediaPlayer player = (MediaPlayer) chain.getArg(1);
-                    if (player.isPlaying()) main.post(() -> session.open(app));
+                    if (player.isPlaying()) {
+                        Object klaxonInstance = chain.getThisObject();
+                        main.post(() -> session.open(app, klaxonInstance));
+                    }
                     return result;
                 });
         framework.hook(stop).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)

@@ -142,8 +142,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (intent.action == OPEN_SETTINGS) settingsRequests++
         enableEdgeToEdge()
-        // 打开界面即把最新配置广播给宿主进程。ColorOS 上 com.huawei.health
-        // 受 Android 11+ 包可见性限制读不到配置 Provider，广播是唯一可靠的下发通道；
+        // 打开界面即把最新配置广播给宿主进程（包可见性受限时广播是可靠的下发通道）；
         // 设置项变更时 SourceSettings 的 setter 也会再推一次。
         // ensureDefaults：首次运行给常用应用（时钟/外卖/打车）预勾选，之后尊重用户改动。
         runCatching {
@@ -774,8 +773,7 @@ private fun HomeTabScreen(
                     )
 
                     if (!state.inProcessMode) {
-                        // 来源采集作用域随平台改名：小米=通知管理，ColorOS=系统界面。
-                        val sourceScopeName = if (PlatformProfile.hasSourceCatalog()) "通知管理" else "系统界面"
+                        val sourceScopeName = "通知管理"
                         HomeDocksBanner(
                             title = if (lsp.isCoreReady) "已勾选 LSPosed 作用域" else lsp.headline,
                             detail = if (lsp.isCoreReady) {
@@ -810,7 +808,7 @@ private fun HomeTabScreen(
                                 if (PlatformProfile.supportsDndLinkage()) {
                                     "超级岛实况窗与勿扰联动需要通知使用权及勿扰控制权限"
                                 } else {
-                                    "流体云实况窗同步需要开启华为运动健康的通知使用权"
+                                    "超级岛实况窗同步需要开启华为运动健康的通知使用权"
                                 }
                             },
                             ok = permsOk,

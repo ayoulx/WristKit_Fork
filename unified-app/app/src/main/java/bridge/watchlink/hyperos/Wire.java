@@ -51,9 +51,7 @@ final class Wire {
     }
 
     /**
-     * 发送方是否为任意受支持的系统时钟（小米 {@code com.android.deskclock}、
-     * ColorOS {@code com.coloros.alarmclock} / {@code com.oplus.alarmclock}）。
-     * 宿主进程不知道时钟进程用了哪个包名，只能按家族判定。
+     * 发送方是否为系统时钟（小米 {@code com.android.deskclock}）。
      */
     static boolean fromSystemClock(BroadcastReceiver receiver) {
         return receiver.getSentFromUid() >= 10_000

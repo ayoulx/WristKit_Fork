@@ -88,7 +88,13 @@ final class SportPageTrim {
         SECTION_TITLES.put("职业球手的高尔夫秘籍", "pro_tips");
         SECTION_TITLES.put("跳绳必备", "rope_essentials");
         SECTION_TITLES.put("跳绳挑战", "rope_challenges");
+        SECTION_TITLES.put("跳绳精选好课", "rope_courses");
+        SECTION_TITLES.put("跳绳小知识", "rope_knowledge");
     }
+
+    /** 这些推广段默认即精简（与横幅一致），用户可在设置里单独放行。 */
+    private static final java.util.Set<String> DEFAULT_HIDDEN_SECTIONS =
+            new java.util.HashSet<>(java.util.Arrays.asList("rope_courses", "rope_knowledge"));
 
     private final TrimConfig config;
     private final long hostVersion;
@@ -800,7 +806,8 @@ final class SportPageTrim {
         String suffix = SECTION_TITLES.get(title);
         if (suffix == null) return false;
         String legacyKey = suffix.startsWith("hide.sport.") ? suffix : null;
-        return config.sportItem(pageId + "/fixed/" + suffix, legacyKey, false);
+        boolean defaultHidden = DEFAULT_HIDDEN_SECTIONS.contains(suffix);
+        return config.sportItem(pageId + "/fixed/" + suffix, legacyKey, defaultHidden);
     }
 
     private boolean trimQuickEntriesRow(View row, int pageId) {

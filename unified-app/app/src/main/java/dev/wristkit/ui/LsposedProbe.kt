@@ -40,13 +40,10 @@ object LsposedProbe {
     private const val MODULE_PKG = "dev.wristkit"
     private const val SCOPE_HEALTH = "com.huawei.health"
     private const val SCOPE_NOTIFICATION = "com.miui.notification"
-    private const val SCOPE_SYSTEMUI = "com.android.systemui"
     private const val SCOPE_CALENDAR = "com.android.calendar"
 
-    /** 系统时钟作用域随厂商变化：小米为 deskclock，ColorOS 为 coloros/oplus 之一。 */
-    private val CLOCK_SCOPES = setOf(
-        "com.android.deskclock", "com.coloros.alarmclock", "com.oplus.alarmclock"
-    )
+    /** 系统时钟作用域（小米系）。 */
+    private val CLOCK_SCOPES = setOf("com.android.deskclock")
 
     private val CANDIDATE_DBS = listOf(
         "/data/adb/lspd/config/modules_config.db",
@@ -243,16 +240,9 @@ object LsposedProbe {
             }
 
             val hasHealth = scopedApps.contains(SCOPE_HEALTH)
-            // 来源采集作用域随平台变化：小米超级岛查「通知管理」（com.miui.notification），
-            // ColorOS 没有对等组件，查「系统界面」（com.android.systemui，Seedling 解码探针挂这里）。
-            // 以前 ColorOS 直接当已勾选，检测页会凭空显示「通知管理✓」——那是 MIUI 专属作用域，
-            // 一加上根本没有这个包，等于没检测。
-            val hasNotif = if (PlatformProfile.hasSourceCatalog()) {
-                scopedApps.contains(SCOPE_NOTIFICATION)
-            } else {
-                scopedApps.contains(SCOPE_SYSTEMUI)
-            }
-            val sourceScopeName = if (PlatformProfile.hasSourceCatalog()) "通知管理" else "系统界面"
+            // 来源采集作用域：小米超级岛查「通知管理」（com.miui.notification）。
+            val hasNotif = scopedApps.contains(SCOPE_NOTIFICATION)
+            val sourceScopeName = "通知管理"
             val hasClock = CLOCK_SCOPES.any { scopedApps.contains(it) }
             val hasCalendar = scopedApps.contains(SCOPE_CALENDAR)
 
@@ -266,17 +256,12 @@ object LsposedProbe {
                     scopedCalendar = hasCalendar,
                     headline = "未勾选「华为运动健康」核心作用域",
                     detail = "请在 LSPosed → 模块 → 作用域 中勾选「华为运动健康」" +
-                        if (PlatformProfile.hasSourceCatalog()) {
-                            "（超级岛来源名单建议同时勾选「通知管理」）"
-                        } else {
-                            "（实况窗同步还需勾选「系统界面」）"
-                        }
+                        "（超级岛来源名单建议同时勾选「通知管理」）"
                 )
             }
 
             val optionalMissing = buildList {
                 if (!hasNotif) add(sourceScopeName)
-                // 时钟作用域只服务闹钟联动；OPPO 系已移除该功能，不再提示。
                 if (!hasClock && PlatformProfile.supportsAlarmLinkage()) add("时钟")
             }
             val featureHint = if (PlatformProfile.supportsAlarmLinkage()) "实况窗/闹钟同步" else "实况窗同步"

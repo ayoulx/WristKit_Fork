@@ -6,8 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
 
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-    <!-- 系统发现：扫带 Seedling SDK 标记的流体云能力应用（不给则 Android 11+ 只能看见 queries 里的包） -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+        <!-- 必要：勿扰穿透应用选择器需要枚举已安装应用。 -->
+        <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
 
     <permission android:name="dev.wristkit.permission.BRIDGE_WRITE"
         android:protectionLevel="signature"/>
@@ -83,12 +83,32 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
-        <!-- 场景代发来源入册：宿主在 ColorOS 上拉不起 Provider，改发广播到这里。 -->
-        <receiver android:name="dev.wristkit.wristlive.ObservedReceiver"
+        <!-- 桌面小组件：手表电量环。 -->
+        <receiver
+            android:name="dev.wristkit.wristlink.WatchBatteryWidget"
             android:exported="true">
             <intent-filter>
-                <action android:name="dev.wristkit.ACTION_OBSERVED"/>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+                <action android:name="dev.wristkit.widget.REFRESH"/>
             </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/watch_battery_widget_info"/>
         </receiver>
+
+        <!-- 控制中心磁贴：手表电量数字。 -->
+        <service
+            android:name="dev.wristkit.wristlink.WatchBatteryTileService"
+            android:exported="true"
+            android:icon="@drawable/widget_watch"
+            android:label="@string/widget_ring_description"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true"/>
+        </service>
     </application>
 </manifest>

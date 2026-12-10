@@ -28,6 +28,7 @@ final class HealthBridge {
     private final Module module;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Wire.Session active;
+    private boolean activeCalendar;
     private long lastStart;
 
     HealthBridge(Module module, Context app, ClassLoader loader) {
@@ -87,6 +88,7 @@ final class HealthBridge {
             details.putInt("snooze_delay", minutes);
             dispatch(session, 0, details);
             active = session;
+            activeCalendar = calendar;
             lastStart = session.born();
             main.postDelayed(() -> close(session), Wire.SESSION_MS);
             if (!calendar) LinkageDiagnostics.mark("CLOCK_SUBMITTED");
@@ -107,8 +109,12 @@ final class HealthBridge {
                 case 2: operation = Wire.DISMISS; break;
                 default: return;
             }
-            // 回传目标必须是本机实际生效的系统时钟包名，不能写死小米的 deskclock。
-            Wire.send(app, session.message(Wire.REPLY, PlatformProfile.clockPackage(app), operation));
+            // 回传目标是持有会话的进程：系统闹钟回时钟包，日历闹钟回日历包。
+            // 不能写死小米 deskclock——日历会话的关闭/延后没人接，手表上关不掉。
+            String target = activeCalendar
+                    ? PlatformProfile.calendarPackage(app)
+                    : PlatformProfile.clockPackage(app);
+            Wire.send(app, session.message(Wire.REPLY, target, operation));
             LinkageDiagnostics.mark("WATCH_ALARM_ACTION_RECEIVED");
             close(session);
         } catch (RuntimeException error) {

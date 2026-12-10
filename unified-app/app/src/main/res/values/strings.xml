@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">腕刻</string>
+    <string name="widget_description">手表电量环：显示华为手表最近一次电量，点按刷新</string>
+    <string name="widget_watch_icon">手表</string>
+    <string name="widget_ring_description">手表电量环</string>
+    <string name="widget_default_name">华为手表</string>
+    <string name="widget_tap_to_read">点按读取手表电量</string>
 </resources>

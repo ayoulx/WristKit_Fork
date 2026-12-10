@@ -6,8 +6,7 @@ import dev.wristkit.wristlive.SourceSettings as Source
 
 private val processNames = setOf(
     "com.huawei.health", "com.huawei.health:PhoneService", "com.huawei.health:DaemonService",
-    "com.android.deskclock", "com.miui.notification", "com.android.calendar",
-    "com.coloros.alarmclock", "com.oplus.alarmclock"
+    "com.android.deskclock", "com.miui.notification", "com.android.calendar"
 )
 
 internal data class DiagnosticProcess(val name: String, val pid: Int)
@@ -171,9 +170,9 @@ private fun formatReportWithSettings(
     val linksUsable = supported && linkageEnabled && state.rootAvailable
     val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
     fun has(code: String) = processEvents.any { it.code == code }
-    // 平台措辞：小米=超级岛/通知管理，ColorOS=流体云/系统界面。
-    val liveName = if (PlatformProfile.hasSourceCatalog()) "超级岛" else "流体云"
-    val sourceScopeName = if (PlatformProfile.hasSourceCatalog()) "通知管理" else "系统界面"
+    // 平台措辞：小米=超级岛/通知管理。
+    val liveName = "超级岛"
+    val sourceScopeName = "通知管理"
 
     appendLine("WristTrim Diagnostic Report · 腕刻诊断")
     appendLine("格式 3 | 腕刻 v${ConfigStore.APP_VERSION_NAME} (${ConfigStore.APP_VERSION_CODE}) | ${dateFormat.format(java.util.Date(now))}")
@@ -259,11 +258,7 @@ private fun formatReportWithSettings(
                     else "尚无通知监听已连接证据。")
             })
             if (liveEnabled && scopeKnown && !state.lsposed.scopedNotification) {
-                if (PlatformProfile.hasSourceCatalog()) {
-                    appendLine("  超级岛来源列表 · 未勾选通知管理作用域，系统来源列表采集可能不全。")
-                } else {
-                    appendLine("  流体云来源采集 · 未勾选系统界面作用域，卡片解码探针无法工作。")
-                }
+                appendLine("  超级岛来源列表 · 未勾选通知管理作用域，系统来源列表采集可能不全。")
             }
         }
     }

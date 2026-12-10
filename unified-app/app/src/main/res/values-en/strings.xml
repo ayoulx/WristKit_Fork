@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">WristKit</string>
+    <string name="widget_description">Watch battery ring: shows the last known battery of your Huawei watch, tap to refresh</string>
+    <string name="widget_watch_icon">Watch</string>
+    <string name="widget_ring_description">Watch battery ring</string>
+    <string name="widget_default_name">Huawei Watch</string>
+    <string name="widget_tap_to_read">Tap to read watch battery</string>
 </resources>

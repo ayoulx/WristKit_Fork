@@ -514,7 +514,9 @@ object ConfigStore {
                             )
                         ),
                         SettingBlock.Single("跳绳必备", SwitchTarget.SportItem("283/fixed/rope_essentials")),
-                        SettingBlock.Single("跳绳挑战", SwitchTarget.SportItem("283/fixed/rope_challenges"))
+                        SettingBlock.Single("跳绳挑战", SwitchTarget.SportItem("283/fixed/rope_challenges")),
+                        SettingBlock.Single("跳绳精选好课", SwitchTarget.SportItem("283/fixed/rope_courses", defaultEnabled = true)),
+                        SettingBlock.Single("跳绳小知识", SwitchTarget.SportItem("283/fixed/rope_knowledge", defaultEnabled = true))
                     )
                 )
             )
@@ -938,52 +940,10 @@ object ConfigStore {
     }
 
     suspend fun load(context: Context): UnifiedConfigState = withContext(Dispatchers.IO) {
-        // 先拉宿主暂存的「场景代发来源发现」：ColorOS 禁止宿主冷启动本模块进程，
-        // 入册数据在宿主侧等着，用户打开界面这一刻才能交接（见 ObservedReceiver）。
-        pullPendingObserved(context)
         if (context.packageName == HOST_PKG) {
             return@withContext loadInProcess(context)
         }
         loadViaRoot(context)
-    }
-
-    /**
-     * 有序广播拉取宿主暂存的发现列表并落盘 OBSERVED 分组。
-     *
-     * <p>宿主收到 {@link dev.wristkit.wristlive.ObservedReceiver#ACTION_PULL} 后
-     * 把暂存 JSON 填进结果包，这里逐条 {@code markObservedLocal}。等不到结果
-     * （监听器未连接等）就跳过，下次打开再拉。
-     */
-    private fun pullPendingObserved(context: Context) {
-        val latch = java.util.concurrent.CountDownLatch(1)
-        val pull = Intent(dev.wristkit.wristlive.ObservedReceiver.ACTION_PULL)
-            .setPackage(dev.wristkit.wristlive.ObservedReceiver.HOST_PACKAGE)
-        try {
-            context.sendOrderedBroadcast(pull, null, object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    try {
-                        val raw = getResultExtras(true)
-                            ?.getString(dev.wristkit.wristlive.ObservedReceiver.EXTRA_ENTRIES)
-                        if (!raw.isNullOrEmpty()) {
-                            val map = JSONObject(raw)
-                            val keys = map.keys()
-                            while (keys.hasNext()) {
-                                val pkg = keys.next()
-                                dev.wristkit.wristlive.SourceSettings.markObservedLocal(
-                                    context, pkg, map.optString(pkg))
-                            }
-                        }
-                    } catch (_: Throwable) {
-                        // 解析失败不影响界面加载。
-                    }
-                    latch.countDown()
-                }
-            }, null, 0, null, null)
-        } catch (_: Throwable) {
-            latch.countDown()
-            return
-        }
-        latch.await(1200, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /**
@@ -1026,8 +986,7 @@ object ConfigStore {
 
     private fun loadViaRoot(context: Context): UnifiedConfigState {
         val userId = android.os.Process.myUid() / 100000
-        // 系统时钟包名随厂商不同（小米 com.android.deskclock / ColorOS com.coloros.alarmclock），
-        // 写死会让 ColorOS 上的「系统闹钟同步」被永久判定为不可用。交给平台档案解析。
+        // 系统时钟包名交给平台档案解析（小米 com.android.deskclock）。
         val clockPkg = PlatformProfile.clockPackage(context)
         val probeScript = """
             echo "UID:$(id -u)"
@@ -1546,7 +1505,7 @@ object ConfigStore {
             it == defaultRoot || (user == 0 && it == "/data/data/$HOST_PKG")
         } ?: defaultRoot
         return diagnosticSnapshot(runRoot("""
-            ps -A -o UID,PID,NAME | awk -v user=$user '${'$'}1 ~ /^[0-9]+$/ && int(${'$'}1 / 100000) == user && ${'$'}3 ~ /^(com[.]huawei[.]health(:PhoneService|:DaemonService)?|com[.]android[.](deskclock|calendar)|com[.]miui[.]notification|com[.](coloros|oplus)[.]alarmclock)$/ { print "P:" ${'$'}2 " " ${'$'}3 }'
+            ps -A -o UID,PID,NAME | awk -v user=$user '${'$'}1 ~ /^[0-9]+$/ && int(${'$'}1 / 100000) == user && ${'$'}3 ~ /^(com[.]huawei[.]health(:PhoneService|:DaemonService)?|com[.]android[.](deskclock|calendar)|com[.]miui[.]notification)$/ { print "P:" ${'$'}2 " " ${'$'}3 }'
             hook='$hostRoot/no_backup/huawei_trim/hook_status'
             if [ ! -e "${'$'}hook" ]; then
                 echo H:MISSING
@@ -1555,7 +1514,7 @@ object ConfigStore {
             else
                 echo H:UNREADABLE
             fi
-            for process in com.huawei.health com.huawei.health_PhoneService com.huawei.health_DaemonService com.android.deskclock com.coloros.alarmclock com.oplus.alarmclock com.miui.notification com.android.calendar; do
+            for process in com.huawei.health com.huawei.health_PhoneService com.huawei.health_DaemonService com.android.deskclock com.miui.notification com.android.calendar; do
                 pkg=${'$'}{process%%_*}
                 dir="/data/user/$user/${'$'}pkg"
                 if [ "${'$'}pkg" = "$HOST_PKG" ]; then dir='$hostRoot'; fi

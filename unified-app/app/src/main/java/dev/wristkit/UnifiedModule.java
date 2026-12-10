@@ -22,6 +22,7 @@ public final class UnifiedModule extends XposedModule {
     private XposedModule watchLinkModule;
     private dev.wristkit.wristlive.WristLiveBridge wristLive;
     private dev.wristkit.wristlive.DndSyncBridge dndSync;
+    private boolean linkExtrasStarted;
 
     @Override
     public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
@@ -33,14 +34,6 @@ public final class UnifiedModule extends XposedModule {
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         String pkg = param.getPackageName();
-        // ColorOS 流体云的卡片内容只存在于 SystemUI 的 Seedling 通道里，通知侧拿不到。
-        // 这条分支必须最先判断，且只在该进程内挂 hook。
-        if ("com.android.systemui".equals(pkg)) {
-            if (param.isFirstPackage() && "com.android.systemui".equals(processName)) {
-                dev.wristkit.wristlive.SeedlingBridge.install(this, param.getClassLoader());
-            }
-            return;
-        }
         if (CalendarAlarmBridge.CALENDAR.equals(pkg) && param.isFirstPackage()
                 && CalendarAlarmBridge.CALENDAR.equals(processName)
                 && PlatformProfile.supportsAlarmLinkage()) {
@@ -68,6 +61,13 @@ public final class UnifiedModule extends XposedModule {
             }
             dndSync.onPackageReady(param);
         }
+        // 手表状态 / 电量双向提醒 / 入睡联动：统一在 :PhoneService 内安装（设备通道所在进程）。
+        if (DetailTrimModule.HOST.equals(pkg) && PHONE_SERVICE.equals(processName)
+                && param.isFirstPackage() && PlatformProfile.isSupported()
+                && !linkExtrasStarted) {
+            linkExtrasStarted = true;
+            startLinkExtras(param);
+        }
         if (DetailTrimModule.HOST.equals(pkg) && param.isFirstPackage()) {
             if (DetailTrimModule.HOST.equals(processName)) startNativeEngine(param);
             if (!PHONE_SERVICE.equals(processName)) return;
@@ -81,23 +81,10 @@ public final class UnifiedModule extends XposedModule {
             }
             return;
         }
-        // 系统时钟桥仅小米系安装（私有类直调）；OPPO 系闹钟联动已移除。
+        // 系统时钟桥仅小米系安装（私有类直调）。
         if (PlatformProfile.supportsAlarmLinkage()
                 && PlatformProfile.isSystemClockPackage(pkg) && param.isFirstPackage()) {
             startWatchLink(param);
-        }
-        // 灰度探针：勾了作用域且接入了流体云 SDK 的应用，直接回传明文结构化数据。
-        // 实测这条通路只能拿到元数据（正文走 Binder 回调异步回传），当前主通路是
-        // SystemUI 侧的渲染文本，因此这里默认关闭——它会给每个勾选的应用都挂上
-        // ContentProvider#call，属于纯开销。需要复测时用 setprop 打开。
-        if (param.isFirstPackage() && !DetailTrimModule.HOST.equals(pkg)
-                && dev.wristkit.wristlive.DebugSwitches.probes()) {
-            try {
-                dev.wristkit.wristlive.SeedlingSourceBridge.tryInstall(
-                        this, param.getClassLoader(), pkg);
-            } catch (Throwable error) {
-                Log.w(TAG, "Seedling source probe unavailable for " + pkg, error);
-            }
         }
     }
 
@@ -138,6 +125,41 @@ public final class UnifiedModule extends XposedModule {
         } catch (Throwable t) {
             LinkageDiagnostics.failure("CLOCK_ENGINE_FAILED", t);
             Log.e(TAG, "WatchLink engine start failed", t);
+        }
+    }
+
+    /**
+     * 手表状态采集 / 电量双向提醒 / 入睡联动。
+     * 钩子先装（不等 Context），接收器与提醒桥在 Application.onCreate 后就位。
+     */
+    private void startLinkExtras(XposedModuleInterface.PackageReadyParam param) {
+        ClassLoader loader = param.getClassLoader();
+        try {
+            dev.wristkit.wristlink.WatchStatusBridge.install(this, loader);
+        } catch (RuntimeException | LinkageError error) {
+            LinkageDiagnostics.failure("WATCH_STATUS_INSTALL_FAILED", error);
+            Log.w(TAG, "Watch status bridge unavailable", error);
+        }
+        try {
+            hook(android.app.Application.class.getDeclaredMethod("onCreate"))
+                    .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        android.app.Application app = (android.app.Application) chain.getThisObject();
+                        try {
+                            dev.wristkit.wristlink.WatchStatusBridge.get().onContext(app);
+                            dev.wristkit.wristlink.BatteryAlertBridge.get().onContext(this, app, loader);
+                            dev.wristkit.wristlink.SleepLinkBridge.get().install(this, app, loader);
+                        } catch (RuntimeException | LinkageError error) {
+                            LinkageDiagnostics.failure("LINK_EXTRAS_START_FAILED", error);
+                            Log.w(TAG, "Link extras could not start", error);
+                        }
+                        return result;
+                    });
+            Log.i(TAG, "Link extras hooks registered in " + processName);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            LinkageDiagnostics.failure("LINK_EXTRAS_HOOK_FAILED", error);
+            Log.w(TAG, "Could not hook Application.onCreate for link extras", error);
         }
     }
 

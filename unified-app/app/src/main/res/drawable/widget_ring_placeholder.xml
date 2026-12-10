@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 电量环占位（首次布局时显示轨道环；运行时位图会覆盖它）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <stroke
+        android:width="5dp"
+        android:color="#33FFFFFF" />
+    <solid android:color="@android:color/transparent" />
+</shape>
