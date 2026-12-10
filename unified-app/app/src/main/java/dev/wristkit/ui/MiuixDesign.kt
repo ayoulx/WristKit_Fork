@@ -6,8 +6,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -87,21 +89,34 @@ internal fun MiuixBlueTabRow(
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = TabRowDefaults.tabRowColors(
-        backgroundColor = Color.Transparent,
-        contentColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        selectedBackgroundColor = MiuixTheme.colorScheme.primary,
-        selectedContentColor = MiuixTheme.colorScheme.onPrimary
-    )
-    TabRow(
-        tabs = tabs,
-        selectedTabIndex = selectedIndex,
-        onTabSelected = onSelected,
-        minWidth = 40.dp,
-        itemSpacing = 4.dp,
-        colors = colors,
-        modifier = modifier
-    )
+    // 自绘滚动胶囊行：miuix TabRow 的固定 minWidth+内边距在 7 个子页时把
+    // 标签挤成「…」。这里宽度自适应、放不下就横向滚动。
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        tabs.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (selected) MiuixTheme.colorScheme.primary
+                        else Color.Transparent
+                    )
+                    .clickable { onSelected(index) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MiuixTheme.textStyles.body2,
+                    color = if (selected) MiuixTheme.colorScheme.onPrimary
+                    else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 /**

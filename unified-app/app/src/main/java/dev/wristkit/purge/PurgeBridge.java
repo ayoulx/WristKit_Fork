@@ -85,6 +85,7 @@ public final class PurgeBridge {
         installMonitors(framework, loader, context);
         installTelemetry(framework, loader, context);
         installStartupTrim(framework, loader, context);
+        PeriodicThrottle.install(framework, loader, context, process);
         if (isPhone) {
             TaskRemovalRelease.install(framework, loader, context, process);
         }

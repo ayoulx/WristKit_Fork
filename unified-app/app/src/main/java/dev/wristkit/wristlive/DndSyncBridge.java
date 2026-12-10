@@ -299,18 +299,27 @@ public final class DndSyncBridge extends XposedModule {
     /**
      * 构造勿扰状态样例并寻找宿主的发送入口下发。
      *
-     * <p>载荷镜像手表自家上报的 Wear Engine 样例布局（watchHomeDndState 的逆向），
-     * 状态字节置 0/1。发送入口按签名特征在扰动管理器（nir）与样例总线（eqe）上找
-     * （Device+样例型参数的实例方法），找不到就退回纯 best-effort。</p>
+     * <p>该通道实测是 JSON 载荷（手表上报 {@code {"disturbStatus":0/1}}），
+     * 先按 JSON 命令样例发，再试二进制 TLV 镜像。发送入口按签名特征找，
+     * 排除接收形状（onDataReceived 一族——上一轮就是误调了它，本地空转）。</p>
      */
     private boolean sendDisturbCommand(Object device, Object disturbMgr, boolean desired) {
-        byte[] payload = buildDisturbPayload(desired);
-        Object sample = createDisturbSample(desired, payload);
-        if (sample == null) return false;
-        // 候选发送器：扰动管理器优先（它就是管这条通道的），其次样例总线。
+        String json = "{\"disturbStatus\":" + (desired ? 1 : 0) + "}";
+        byte[][] payloads = new byte[][]{
+                json.getBytes(StandardCharsets.UTF_8),
+                buildDisturbPayload(desired)
+        };
+        String[] tags = new String[]{"json", "tlv"};
         for (Object target : new Object[]{disturbMgr, sampleBroker()}) {
             if (target == null) continue;
-            if (tryInvokeSend(target, device, sample)) return true;
+            for (int i = 0; i < payloads.length; i++) {
+                Object sample = createDisturbSample(desired, payloads[i]);
+                if (sample == null) continue;
+                if (tryInvokeSend(target, device, sample)) {
+                    LinkageDiagnostics.mark("DND_PUSH_VIA_" + tags[i] + "_" + target.getClass().getSimpleName());
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -373,25 +382,37 @@ public final class DndSyncBridge extends XposedModule {
         }
     }
 
-    /** 在目标对象上找形如 (Device, 样例) / (int, Device, 样例) 的实例方法并调用。 */
+    /** 在目标对象上找发送形态的实例方法并调用；排除接收一族。 */
     private boolean tryInvokeSend(Object target, Object device, Object sample) {
         Class<?> sampleType = sample.getClass();
-        for (Method method : target.getClass().getMethods()) {
-            if (method.getDeclaringClass() == Object.class) continue;
-            Class<?>[] params = method.getParameterTypes();
-            if (!matchesSendShape(params, sampleType)) continue;
-            try {
-                method.setAccessible(true);
-                if (params.length == 2) {
-                    method.invoke(target, device, sample);
-                } else {
-                    method.invoke(target, 0, device, sample);
+        // 先按名字偏好（send/write/push/notify/transmit），再退到形状匹配。
+        for (int pass = 0; pass < 2; pass++) {
+            for (Method method : target.getClass().getMethods()) {
+                if (method.getDeclaringClass() == Object.class) continue;
+                String name = method.getName().toLowerCase(java.util.Locale.ROOT);
+                // 接收/解析一族绝不能调：onDataReceived 的形状 (int,Device,ero) 与
+                // 发送一致，误调等于本地分发、手表毫无感知（上一轮的假 SENT）。
+                if (name.contains("receive") || name.contains("ondata")
+                        || name.contains("parse") || name.contains("read")
+                        || name.contains("get") || name.contains("regist")) continue;
+                boolean preferred = name.contains("send") || name.contains("write")
+                        || name.contains("push") || name.contains("notify") || name.contains("transmit");
+                if (pass == 0 && !preferred) continue;
+                Class<?>[] params = method.getParameterTypes();
+                if (!matchesSendShape(params, sampleType)) continue;
+                try {
+                    method.setAccessible(true);
+                    if (params.length == 2) {
+                        method.invoke(target, device, sample);
+                    } else {
+                        method.invoke(target, 0, device, sample);
+                    }
+                    Log.i(TAG, "Disturb sample sent via " + target.getClass().getName()
+                            + "#" + method.getName());
+                    return true;
+                } catch (Throwable ignored) {
+                    // 签名像但语义不对，继续试下一个候选。
                 }
-                Log.i(TAG, "Disturb sample sent via " + target.getClass().getName()
-                        + "#" + method.getName());
-                return true;
-            } catch (Throwable ignored) {
-                // 签名像但语义不对，继续试下一个候选。
             }
         }
         return false;

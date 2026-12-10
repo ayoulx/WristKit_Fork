@@ -483,9 +483,10 @@ public final class SourceSettings extends ContentProvider {
             case "begin_watch_write": {
                 // 与 Provider 语义一致：记下回声窗口并放行。allowed=false 会让
                 // 手机→手表的勿扰写表在发送前就退出——这是该方向一直失效的根因。
+                // 回声窗收到第一条匹配回报即失效（一次性），窗口 3 秒够蓝牙往返。
                 int state = parseIntOr(arg, 2);
                 fbExpectedWatch = state;
-                fbWatchEchoUntil = android.os.SystemClock.elapsedRealtime() + 8_000L;
+                fbWatchEchoUntil = android.os.SystemClock.elapsedRealtime() + 3_000L;
                 fbLastWatchWriteAt = android.os.SystemClock.elapsedRealtime();
                 Bundle out = new Bundle();
                 out.putBoolean("allowed", true);
@@ -520,8 +521,13 @@ public final class SourceSettings extends ContentProvider {
     private static Bundle fallbackWatchChanged(Context context, Bundle cache, String arg) {
         int state = parseIntOr(arg, 2);
         long now = android.os.SystemClock.elapsedRealtime();
-        // 自己刚写表触发的回声，吞掉。
-        if (fbExpectedWatch == state && now <= fbWatchEchoUntil) return new Bundle();
+        // 回声窗一次性：只吞自己写表触发的第一条回报。旧实现整窗都吞，
+        // 失败的推送会把之后 8 秒内真实的表端开关全吞掉（手表→手机不灵敏的根因）。
+        if (fbExpectedWatch == state && now <= fbWatchEchoUntil) {
+            fbExpectedWatch = FB_NOT_SET;
+            return new Bundle();
+        }
+        if (now > fbWatchEchoUntil) fbExpectedWatch = FB_NOT_SET;
         int mode = cache == null ? DND_OFF : cache.getInt("dndMode", DND_OFF);
         if (!sendsToPhone(mode)) return new Bundle();
         // 不在此处检查勿扰授权：应用动作走通知监听器的 requestInterruptionFilter，
@@ -532,7 +538,7 @@ public final class SourceSettings extends ContentProvider {
         Bundle out = new Bundle();
         if (apply) {
             fbExpectedPhone = state;
-            fbPhoneEchoUntil = now + 3_000L;
+            fbPhoneEchoUntil = now + 2_000L;
             out.putBoolean("apply", true);
         }
         return out;
@@ -1114,7 +1120,7 @@ public final class SourceSettings extends ContentProvider {
                 case "begin_watch_write":
                     if (sendsToWatch(getDndMode(context)) && validDndState(arg)) {
                         expectedWatch = Integer.parseInt(arg);
-                        watchEchoUntil = SystemClock.elapsedRealtime() + 8_000;
+                        watchEchoUntil = SystemClock.elapsedRealtime() + 3_000;
                         result.putBoolean("allowed", true);
                         putDndStatus(context, "watch_pending");
                     }
@@ -1137,12 +1143,18 @@ public final class SourceSettings extends ContentProvider {
                         int state = Integer.parseInt(arg);
                         int previous = getLastWatchDndState(context);
                         prefs(context).edit().putInt(KEY_DND_WATCH_STATE, state).apply();
+                        // 回声一次性：吞掉第一条匹配回报即失效，别把后续真实开关也吞了。
                         boolean echo = expectedWatch == state && SystemClock.elapsedRealtime() <= watchEchoUntil;
-                        if (echo || !sendsToPhone(getDndMode(context))) return result;
+                        if (echo) {
+                            expectedWatch = Integer.MIN_VALUE;
+                            return result;
+                        }
+                        if (SystemClock.elapsedRealtime() > watchEchoUntil) expectedWatch = Integer.MIN_VALUE;
+                        if (!sendsToPhone(getDndMode(context))) return result;
                         // 不查勿扰授权：应用走通知监听器的 requestInterruptionFilter，无需授权。
                         if (previous != state || isPhoneDndActive(context) != (state == 1)) {
                             expectedPhone = state;
-                            phoneEchoUntil = SystemClock.elapsedRealtime() + 3_000;
+                            phoneEchoUntil = SystemClock.elapsedRealtime() + 2_000;
                             result.putBoolean("apply", true);
                         }
                     }
