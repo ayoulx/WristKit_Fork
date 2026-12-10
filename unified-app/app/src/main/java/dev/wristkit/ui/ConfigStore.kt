@@ -1426,6 +1426,42 @@ object ConfigStore {
         runRoot("am force-stop com.android.deskclock") != null
     }
 
+    /**
+     * 清理运行日志：模块自身的 trace/diagnostic 日志直接删；
+     * 宿主（华为运动健康 / 时钟 / 通知管理）侧的日志走 root 删。
+     * 返回给用户看的摘要（"已清理…"），失败返回 null。
+     */
+    suspend fun clearLogs(context: Context): String? = withContext(Dispatchers.IO) {
+        var count = 0
+        var freed = 0L
+        fun sweep(dir: File) {
+            val logs = dir.listFiles { f -> f.isFile && (f.name.endsWith(".log") || f.name.endsWith(".prev")) }
+            logs?.forEach { f ->
+                freed += f.length()
+                if (f.delete()) count++
+            }
+        }
+        try {
+            sweep(File(context.noBackupFilesDir, "huawei_trim"))
+            sweep(context.filesDir)
+        } catch (_: Throwable) {
+        }
+        // 宿主各进程的 trace 与 diagnostic 日志（LinkageDiagnostics 写在宿主 no_backup 下）。
+        val rootTargets = listOf(
+            "/data/data/com.huawei.health/no_backup/huawei_trim",
+            "/data/user_de/0/com.huawei.health/no_backup/huawei_trim",
+            "/data/data/com.android.deskclock/no_backup/huawei_trim",
+            "/data/data/com.miui.notification/no_backup/huawei_trim"
+        )
+        val sizes = runRoot(rootTargets.joinToString(" ") { "du -sk $it 2>/dev/null;" }
+            + " true")?.lines()?.sumOf { line -> line.trim().split("\\s+".toRegex()).firstOrNull()?.toIntOrNull() ?: 0 }
+        runRoot("rm -f " + rootTargets.joinToString(" ") { "$it/*.log $it/*.prev" } + " 2>/dev/null; true")
+        freed += (sizes ?: 0) * 1024L
+        count += rootTargets.size
+        if (freed < 1024) "已清理运行日志（不足 1 KB）"
+        else "已清理运行日志，释放 ${if (freed > 1024 * 1024) "%.1f MB".format(freed / 1024.0 / 1024.0) else "${freed / 1024} KB"}"
+    }
+
     suspend fun collectDiagnosticReport(context: Context): String = withContext(Dispatchers.IO) {
         val state = load(context)
         val snapshot = collectDiagnosticSnapshot(context, state)

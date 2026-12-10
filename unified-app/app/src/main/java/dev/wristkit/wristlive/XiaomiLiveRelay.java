@@ -238,10 +238,15 @@ final class XiaomiLiveRelay {
                 && (originalNotice.flags & Notification.FLAG_PROMOTED_ONGOING) != 0;
         boolean media = original.containsKey(Notification.EXTRA_MEDIA_SESSION);
         boolean call = Notification.CATEGORY_CALL.equals(originalNotice.category);
-        // ColorOS 的流体云不走 AOSP 提升标记，而是在 extras 里挂 op_fluid_serviceId
-        // （实测 ColorOS 16 的计时器/闹钟服务通知均带此键）。三种标记任一成立即视为实况来源：
-        // 小米 miui.focus.param、Android 16 原生 promoted、ColorOS op_fluid_*。
-        // 流体云卡片接管后 extras 会被抽空，此时通知 tag 仍带着 serviceId，用它兜底。
+        // 响铃闹钟走闹钟联动专用通道（带「稍后提醒/关闭」动作）。实况窗再推一张
+        // 纯文本卡只会多出一张无动作的废卡，还把正牌闹钟卡挤掉——HyperWatchLink
+        // 同样把 deskclock 整包排除。时钟的计时器/秒表岛不在拦截范围。
+        if (PlatformProfile.isSystemClockPackage(source) && !media
+                && isAlarmLike(originalNotice, original)) {
+            LinkageDiagnostics.mark("LIVE_ALARM_SKIPPED");
+            remove(notification);
+            return false;
+        }
         boolean fluid = hasColorosFluidMarker(original) || taggedServiceId(notification) != null;
         boolean focusLike = payload != null || promoted || fluid;
         if (!focusLike && !media && !call) {
@@ -321,6 +326,18 @@ final class XiaomiLiveRelay {
         }
 
         ParsedContent parsed = extractContent(host, source, original, model);
+        // 媒体卡：优先用 MediaSession 的元数据/播放进度——通知文本常把专辑当标题
+        // （实测网易云把「专辑 — 歌手」放 contentText），手表上标题/进度全错。
+        android.media.session.MediaController mediaController = null;
+        if (media) {
+            try {
+                Object token = original.getParcelable(Notification.EXTRA_MEDIA_SESSION);
+                if (token instanceof android.media.session.MediaSession.Token sessionToken) {
+                    mediaController = new android.media.session.MediaController(host, sessionToken);
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
         // ColorOS 的流体云通知只是「索引」：正文被抽走，甚至前置服务壳子也可能不在，
         // 只剩一条 tag 里带 serviceId 的空通知。这类通知必须照样建卡——它是渲染层文本
         // 唯一的落点，跳过就等于把内容永久挡在门外。普通通知仍然按空内容丢弃。
@@ -337,6 +354,20 @@ final class XiaomiLiveRelay {
         String capsuleTitle = remaining > 0 ? title : parsed.capsuleTitle.isEmpty() ? title : parsed.capsuleTitle;
         String capsuleBody = remaining > 0 ? body : parsed.capsuleBody.isEmpty() ? body : parsed.capsuleBody;
         int progress = remaining > 0 || isTaobaoTakeout(source, model) ? -1 : parsed.progress;
+        if (mediaController != null) {
+            MediaCardInfo info = readMediaCard(mediaController);
+            if (info != null) {
+                if (info.title != null && !info.title.isEmpty()) {
+                    title = info.title;
+                    capsuleTitle = info.title;
+                }
+                if (info.body != null && !info.body.isEmpty()) {
+                    body = info.body;
+                    capsuleBody = info.body;
+                }
+                if (info.progress >= 0) progress = info.progress;
+            }
+        }
 
         String key = cardKey(notification);
         // ColorOS 的流体云通知只是索引，Seedling 通道可能已经先把内容送到了。
@@ -416,6 +447,9 @@ final class XiaomiLiveRelay {
                 entry.fluidEndAt = fluidText.endAt;
             }
             active.put(key, entry);
+            if (mediaController != null) {
+                scheduleMediaRefresh(host, key, entry, mediaController);
+            }
             if (fluid) {
                 lastFluidEntry = entry;
                 String stagedSid = fluidId == null ? null : pendingViewBySid.remove(fluidId);
@@ -882,6 +916,98 @@ final class XiaomiLiveRelay {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    /**
+     * 系统时钟的通知里剔除响铃闹钟（保留计时器 / 秒表岛）。
+     * 闹钟由闹钟联动专用通道推送，实况窗再来一张只会是无动作的重复卡。
+     */
+    private static boolean isAlarmLike(Notification notice, Bundle extras) {
+        if (Notification.CATEGORY_ALARM.equals(notice.category)) return true;
+        String when = extras.getString("timerWhen");
+        CharSequence text = notice.tickerText != null ? notice.tickerText : extras.getCharSequence(Notification.EXTRA_TEXT);
+        String body = text == null ? "" : text.toString();
+        // 无计时读数、文案又明说「闹钟」的，按响铃处理；计时器/秒表有 timerWhen 或读数。
+        return when == null && body.contains("闹钟");
+    }
+
+    /** 媒体卡快照：标题、正文（歌手 + 时间）、进度（0..100，-1 未知）。 */
+    private record MediaCardInfo(String title, String body, int progress) {}
+
+    /**
+     * 从 MediaSession 读取曲目 / 歌手 / 播放进度。
+     *
+     * <p>位置用「上次播放状态 + 时间流逝」估算（PlaybackState 的 position 是快照值），
+     * 只在播放中推进。拿不到元数据时返回 null，维持通知原文。
+     */
+    private static MediaCardInfo readMediaCard(android.media.session.MediaController controller) {
+        try {
+            android.media.MediaMetadata metadata = controller.getMetadata();
+            String title = metadata == null ? null
+                    : metadata.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+            String artist = metadata == null ? null
+                    : metadata.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+            long duration = metadata == null ? 0
+                    : metadata.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION);
+            long position = -1;
+            android.media.session.PlaybackState state = controller.getPlaybackState();
+            if (state != null && state.getState() == android.media.session.PlaybackState.STATE_PLAYING) {
+                position = state.getPosition()
+                        + (long) (SystemClock.elapsedRealtime() - state.getLastPositionUpdateTime());
+            } else if (state != null && state.getPosition() > 0) {
+                position = state.getPosition();
+            }
+            if (duration > 0 && position >= 0) position = Math.min(position, duration);
+            int progress = duration > 0 && position >= 0
+                    ? (int) Math.min(100, position * 100 / duration) : -1;
+            String body;
+            String time = position >= 0
+                    ? formatClock(position) + (duration > 0 ? " / " + formatClock(duration) : "")
+                    : "";
+            String artistPart = artist == null || artist.isEmpty() ? "" : artist;
+            body = artistPart.isEmpty() ? time : (time.isEmpty() ? artistPart : artistPart + " · " + time);
+            return new MediaCardInfo(title, body, progress);
+        } catch (RuntimeException error) {
+            return null;
+        }
+    }
+
+    private static String formatClock(long ms) {
+        long total = Math.max(0, ms / 1000);
+        return String.format(java.util.Locale.ROOT, "%d:%02d", total / 60, total % 60);
+    }
+
+    /** 媒体卡每 5 秒校准一次进度与时间，播放推进才重推；卡片消失即自停。 */
+    private void scheduleMediaRefresh(Context host, String key, ActiveEntry entry,
+                                      android.media.session.MediaController controller) {
+        Runnable task = new Runnable() {
+            String lastShown = entry.lastSignature;
+
+            @Override public void run() {
+                if (active.get(key) != entry) return;
+                MediaCardInfo info = readMediaCard(controller);
+                if (info != null) {
+                    String title = info.title == null || info.title.isEmpty() ? entry.fluidTitle : info.title;
+                    if (title == null) title = "";
+                    String body = info.body == null ? "" : info.body;
+                    int progress = info.progress;
+                    String signature = new org.json.JSONArray()
+                            .put(title).put(body).put(title).put(body).put(progress).toString();
+                    if (!signature.equals(lastShown)) {
+                        lastShown = signature;
+                        entry.lastSignature = signature;
+                        try {
+                            send(entry.source, entry.event, title, body, title, body, progress, 1);
+                        } catch (ReflectiveOperationException | RuntimeException error) {
+                            Log.w(TAG, "Could not refresh media card", error);
+                            return;
+                        }
+                    }
+                }
+                timerUpdates.postDelayed(this, 5_000L);
+            }
+        };
+        timerUpdates.postDelayed(task, 5_000L);
     }
 
     /** 构造渲染卡的载体通知。来源应用解析不到 uid 时无法建包，直接放弃。 */

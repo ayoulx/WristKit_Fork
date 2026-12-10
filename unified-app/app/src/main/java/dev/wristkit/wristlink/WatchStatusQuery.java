@@ -61,24 +61,33 @@ public final class WatchStatusQuery {
                 .putExtra(EXTRA_ELAPSED, SystemClock.elapsedRealtime());
         main.postDelayed(timeout, TIMEOUT_MS);
         try {
-            context.sendOrderedBroadcast(request, null, (String) null,
-                    new BroadcastReceiver() {
-                        @Override public void onReceive(Context receiverContext, Intent response) {
-                            if (!finished.compareAndSet(false, true)) return;
-                            main.removeCallbacks(timeout);
-                            Bundle data = getResultExtras(false);
-                            if (data == null || !id.equals(data.getString(EXTRA_REQUEST))) {
-                                main.post(() -> callback.accept(Result.UNREACHABLE));
-                                return;
-                            }
-                            main.post(() -> callback.accept(new Result(
-                                    data.getBoolean(RESULT_CONNECTED, false),
-                                    data.getString(RESULT_NAME, ""),
-                                    data.getInt(RESULT_BATTERY, -1),
-                                    data.getBoolean(RESULT_CHARGING, false),
-                                    data.getLong(RESULT_AT, 0L))));
-                        }
-                    }, main, 0, null, null);
+            // shareIdentity 让宿主侧能按包名校验发送方（getSentFromPackage）。
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override public void onReceive(Context receiverContext, Intent response) {
+                    if (!finished.compareAndSet(false, true)) return;
+                    main.removeCallbacks(timeout);
+                    Bundle data = getResultExtras(false);
+                    if (data == null || !id.equals(data.getString(EXTRA_REQUEST))) {
+                        main.post(() -> callback.accept(Result.UNREACHABLE));
+                        return;
+                    }
+                    main.post(() -> callback.accept(new Result(
+                            data.getBoolean(RESULT_CONNECTED, false),
+                            data.getString(RESULT_NAME, ""),
+                            data.getInt(RESULT_BATTERY, -1),
+                            data.getBoolean(RESULT_CHARGING, false),
+                            data.getLong(RESULT_AT, 0L))));
+                }
+            };
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                android.app.BroadcastOptions options = android.app.BroadcastOptions.makeBasic();
+                options.setShareIdentityEnabled(true);
+                context.sendOrderedBroadcast(request, null, (String) null,
+                        receiver, main, 0, null, options.toBundle());
+            } else {
+                context.sendOrderedBroadcast(request, null, (String) null,
+                        receiver, main, 0, null, null);
+            }
         } catch (RuntimeException failed) {
             main.removeCallbacks(timeout);
             main.post(timeout);

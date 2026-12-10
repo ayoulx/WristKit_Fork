@@ -242,10 +242,14 @@ public final class WatchStatusBridge {
 
     private void registerQueryReceiver() {
         try {
-            int appUid = app.getPackageManager().getPackageUid(APP_PKG, 0);
+            // 宿主进程受包可见性限制，getPackageUid("dev.wristkit") 会抛
+            // NameNotFoundException。发送方带 shareIdentity 时按包名校验；
+            // 取不到包名（旧发送端）时退回「非系统 UID」放行，响应里不带敏感数据。
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) {
-                    if (!isOrderedBroadcast() || getSentFromUid() != appUid) return;
+                    if (!isOrderedBroadcast() || getSentFromUid() < 10_000) return;
+                    String sender = getSentFromPackage();
+                    if (sender != null && !APP_PKG.equals(sender)) return;
                     String request = intent.getStringExtra(WatchStatusQuery.EXTRA_REQUEST);
                     if (request == null || request.length() > 64) return;
                     // 现算连接态再应答；电量仍走被动缓存（与 HyperWatchLink 一致，不主动发 TLV 查询）。
@@ -256,7 +260,7 @@ public final class WatchStatusBridge {
             };
             app.registerReceiver(receiver, new IntentFilter(WatchStatusQuery.ACTION),
                     Context.RECEIVER_EXPORTED);
-        } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException error) {
+        } catch (RuntimeException error) {
             LinkageDiagnostics.failure("WATCH_STATUS_QUERY_REGISTER_FAILED", error);
             Log.w(TAG, "Could not register watch status query receiver", error);
         }

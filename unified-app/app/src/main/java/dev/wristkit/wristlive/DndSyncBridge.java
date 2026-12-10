@@ -162,7 +162,7 @@ public final class DndSyncBridge extends XposedModule {
                     if (intent == null) return;
                     Bundle config = intent.getBundleExtra(SourceSettings.EXTRA_CONFIG);
                     if (config == null) config = intent.getExtras();
-                    if (config != null && !config.isEmpty()) SourceSettings.notePushedConfig(config);
+                    if (config != null && !config.isEmpty()) SourceSettings.notePushedConfig(receiverContext, config);
                 }
             }, new IntentFilter(SourceSettings.ACTION_PUSH_CONFIG), Context.RECEIVER_EXPORTED);
         } catch (RuntimeException error) {

@@ -1522,6 +1522,21 @@ private fun LogsSubPage(
                         enabled = !loading,
                         onClick = reloadLogs
                     )
+                    SuperArrow(
+                        title = "清理日志",
+                        summary = "删除各进程的 trace 与诊断日志，腾出空间",
+                        startAction = { PreferenceIcon(iconDelete()) },
+                        enabled = !loading,
+                        onClick = {
+                            scope.launch {
+                                loading = true
+                                val summary = ConfigStore.clearLogs(context)
+                                Toast.makeText(context, summary ?: "清理失败，请确认已授予 Root", Toast.LENGTH_SHORT).show()
+                                logText = ConfigStore.collectDiagnosticReport(context)
+                                loading = false
+                            }
+                        }
+                    )
                 }
             }
 

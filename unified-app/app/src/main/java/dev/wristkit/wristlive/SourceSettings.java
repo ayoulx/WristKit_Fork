@@ -144,11 +144,37 @@ public final class SourceSettings extends ContentProvider {
      * 不再依赖跨进程 Provider 是否可见。
      */
     /** 记录界面广播推来的配置快照（宿主各进程由 ACTION_PUSH_CONFIG 接收器调用）。 */
-    public static void notePushedConfig(Bundle config) {
-        if (config != null && !config.isEmpty()) {
-            pushedConfig = new Bundle(config);
+    public static void notePushedConfig(Context context, Bundle config) {
+        if (config == null || config.isEmpty()) return;
+        pushedConfig = new Bundle(config);
+        if (context != null) cachedHostContext = context.getApplicationContext();
+        // 落盘到宿主自己的 prefs（各进程共享同一文件）：冷启动后、还没收到下一次
+        // 推送之前，answerFallback 就有数据可读，避免联动空窗。
+        try {
+            android.content.SharedPreferences cache = hostCache();
+            if (cache == null) return;
+            android.content.SharedPreferences.Editor editor = cache.edit().clear();
+            for (String key : config.keySet()) {
+                Object value = config.get(key);
+                if (value instanceof Boolean b) editor.putBoolean(key, b);
+                else if (value instanceof Integer i) editor.putInt(key, i);
+                else if (value instanceof Long l) editor.putLong(key, l);
+                else if (value instanceof String s) editor.putString(key, s);
+                else if (value instanceof String[] a) editor.putString(key, String.join("\u0000", a));
+            }
+            editor.apply();
+        } catch (RuntimeException ignored) {
         }
     }
+
+    private static android.content.SharedPreferences hostCache() {
+        // 任何宿主进程都能读写：包内 SharedPreferences 文件跨进程共享同一份。
+        Context app = cachedHostContext;
+        return app == null ? null : app.getSharedPreferences("wristkit_host_cache", Context.MODE_PRIVATE);
+    }
+
+    /** Provider 不可达时的宿主上下文缓存（callHost 顺手记录，供兜底持久化用）。 */
+    private static volatile Context cachedHostContext;
 
     public static void pushConfig(Context context) {
         if (context == null) return;
@@ -271,6 +297,7 @@ public final class SourceSettings extends ContentProvider {
      */
     public static Bundle callHost(Context context, String method, String arg, Bundle extras) {
         if (context == null || method == null) return null;
+        if (cachedHostContext == null) cachedHostContext = context.getApplicationContext();
         ContentProviderClient client = null;
         // debug 提示：这里每 30 秒最多打一条「Provider 不可达」日志。
         try {
@@ -285,12 +312,12 @@ public final class SourceSettings extends ContentProvider {
                             "acquireContentProviderClient returned null for " + URI
                                     + " (host cannot start this app on current ROM)");
                 }
-                return answerLocal(method);
+                return answerFallback(context, method, arg);
             }
             return client.call(method, arg, extras);
         } catch (RemoteException | RuntimeException error) {
             android.util.Log.w("SourceSettings", "callHost(" + method + ") failed", error);
-            return answerLocal(method);
+            return answerFallback(context, method, arg);
         } finally {
             if (client != null) {
                 try {
@@ -302,30 +329,75 @@ public final class SourceSettings extends ContentProvider {
         }
     }
 
-    /**
-     * Provider 不可达时用界面广播推来的配置快照应答只读查询。
-     *
-     * <p>只覆盖读方法；写类握手（{@code watch_changed} 等）仍走 Provider——
-     * 快照里没有这些进程态。拿不到快照时返回 null，调用方维持原有降级行为。
-     */
-    private static Bundle answerLocal(String method) {
+    // —— Provider 不可达时的宿主侧兜底 ——
+    //
+    // 宿主（targetSdk 35）在部分 ROM 上解析不到本应用的 Provider。兜底逻辑：
+    // 只读配置应答界面广播推来的快照；勿扰握手用进程内状态机（与 Provider 里的
+    // 同构，只是活在宿主进程里）。握手状态跨进程无需一致——写表和应用都发生在
+    // :PhoneService，它的状态自洽即可。
+
+    private static final int FB_NOT_SET = Integer.MIN_VALUE;
+    private static volatile int fbExpectedWatch = FB_NOT_SET;
+    private static volatile int fbExpectedPhone = FB_NOT_SET;
+    private static volatile long fbWatchEchoUntil;
+    private static volatile long fbPhoneEchoUntil;
+    private static volatile long fbLastWatchWriteAt;
+    private static volatile int fbLastWatchState = 2;
+    private static volatile boolean fbPhoneSuppress = true;
+    private static volatile String fbDndStatus = "";
+
+    private static Bundle snapshot() {
         Bundle cache = pushedConfig;
-        if (cache == null) return null;
-        Bundle out = new Bundle();
+        if (cache != null) return cache;
+        android.content.SharedPreferences prefs = hostCache();
+        if (prefs == null) return null;
+        Bundle loaded = new Bundle();
+        try {
+            for (java.util.Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                Object value = entry.getValue();
+                if (value instanceof Boolean b) loaded.putBoolean(entry.getKey(), b);
+                else if (value instanceof Integer i) loaded.putInt(entry.getKey(), i);
+                else if (value instanceof Long l) loaded.putLong(entry.getKey(), l);
+                else if (value instanceof String s) {
+                    if (s.indexOf('\u0000') >= 0) loaded.putStringArray(entry.getKey(), s.split("\u0000"));
+                    else loaded.putString(entry.getKey(), s);
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        if (loaded.isEmpty()) return null;
+        pushedConfig = loaded;
+        return loaded;
+    }
+
+    /**
+     * Provider 不可达时的应答：只读配置来自推送快照，勿扰握手走宿主侧状态机。
+     * 拿不到快照且方法没有本地语义时返回 null，调用方维持原有降级行为。
+     */
+    private static Bundle answerFallback(Context context, String method, String arg) {
+        Bundle cache = snapshot();
         switch (method) {
-            case "linkage_config":
-                out.putBoolean("enabled", cache.getBoolean("linkageEnabled", false));
+            case "linkage_config": {
+                Bundle out = new Bundle();
+                out.putBoolean("enabled", cache != null && cache.getBoolean("linkageEnabled", false));
                 return out;
-            case "dnd_config":
-                out.putInt("mode", cache.getInt("dndMode", DND_OFF));
-                out.putLong("request", cache.getLong("dndRequest", 0L));
-                out.putStringArray("dndPassApps", cache.getStringArray("dndPassApps"));
+            }
+            case "dnd_config": {
+                Bundle out = new Bundle();
+                out.putInt("mode", cache == null ? DND_OFF : cache.getInt("dndMode", DND_OFF));
+                out.putLong("request", cache == null ? 0L : cache.getLong("dndRequest", 0L));
+                out.putStringArray("dndPassApps", cache == null ? null : cache.getStringArray("dndPassApps"));
                 return out;
-            case "calendar_config":
-                out.putBoolean("enabled", cache.getBoolean("linkageEnabled", false)
+            }
+            case "calendar_config": {
+                Bundle out = new Bundle();
+                out.putBoolean("enabled", cache != null && cache.getBoolean("linkageEnabled", false)
                         && cache.getBoolean("calendarAlarmEnabled", false));
                 return out;
-            case "battery_config":
+            }
+            case "battery_config": {
+                if (cache == null) return null;
+                Bundle out = new Bundle();
                 out.putBoolean("battery_enabled", cache.getBoolean("batteryEnabled", true));
                 out.putBoolean("watch_low_enabled", cache.getBoolean("watch_low_enabled", true));
                 out.putInt("watch_low_threshold", cache.getInt("watch_low_threshold", 20));
@@ -335,14 +407,92 @@ public final class SourceSettings extends ContentProvider {
                 out.putInt("phone_low_threshold", cache.getInt("phone_low_threshold", 20));
                 out.putBoolean("phone_full_enabled", cache.getBoolean("phone_full_enabled", true));
                 return out;
-            case "sleep_config":
+            }
+            case "sleep_config": {
+                if (cache == null) return null;
+                Bundle out = new Bundle();
                 out.putBoolean("linkage_enabled", cache.getBoolean("linkageEnabled", false));
                 out.putBoolean("sleep_dnd_on_sleep", cache.getBoolean("sleep_dnd_on_sleep", false));
                 out.putBoolean("sleep_dnd_off_on_wake", cache.getBoolean("sleep_dnd_off_on_wake", false));
                 out.putBoolean("sleep_pause_media", cache.getBoolean("sleep_pause_media", false));
                 return out;
+            }
+            case "dnd_status": {
+                Bundle out = new Bundle();
+                out.putString("status", fbDndStatus);
+                return out;
+            }
+            case "begin_watch_write":
+                fbLastWatchWriteAt = android.os.SystemClock.elapsedRealtime();
+                return new Bundle();
+            case "end_watch_write": {
+                if (fbExpectedWatch == FB_NOT_SET
+                        && android.os.SystemClock.elapsedRealtime() - fbLastWatchWriteAt < 3_000L) {
+                    fbExpectedWatch = fbLastWatchState;
+                }
+                return new Bundle();
+            }
+            case "report_watch_dnd": {
+                fbLastWatchState = parseIntOr(arg, 2);
+                return new Bundle();
+            }
+            case "report_phone_dnd":
+            case "report_phone_guard":
+                return new Bundle();
+            case "watch_changed":
+                return fallbackWatchChanged(context, cache, arg);
+            case "phone_changed":
+                return fallbackPhoneChanged(context);
             default:
                 return null;
+        }
+    }
+
+    private static Bundle fallbackWatchChanged(Context context, Bundle cache, String arg) {
+        int state = parseIntOr(arg, 2);
+        long now = android.os.SystemClock.elapsedRealtime();
+        // 自己刚写表触发的回声，吞掉。
+        if (fbExpectedWatch == state && now <= fbWatchEchoUntil) return new Bundle();
+        int mode = cache == null ? DND_OFF : cache.getInt("dndMode", DND_OFF);
+        if (!sendsToPhone(mode)) return new Bundle();
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null || !nm.isNotificationPolicyAccessGranted()) {
+            fbDndStatus = "phone_permission";
+            return new Bundle();
+        }
+        boolean apply = fbLastWatchState != state
+                || isPhoneDndActive(context) != (state == 1);
+        fbLastWatchState = state;
+        Bundle out = new Bundle();
+        if (apply) {
+            fbExpectedPhone = state;
+            fbPhoneEchoUntil = now + 3_000L;
+            out.putBoolean("apply", true);
+        }
+        return out;
+    }
+
+    private static Bundle fallbackPhoneChanged(Context context) {
+        Bundle out = new Bundle();
+        if (!fbPhoneSuppress) {
+            int current = isPhoneDndActive(context) ? 1 : 0;
+            if (fbExpectedPhone == current
+                    && android.os.SystemClock.elapsedRealtime() <= fbPhoneEchoUntil) {
+                out.putBoolean("echo", true);
+                return out;
+            }
+        }
+        fbPhoneSuppress = false;
+        out.putBoolean("echo", false);
+        return out;
+    }
+
+    private static int parseIntOr(String value, int fallback) {
+        if (value == null) return fallback;
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException ignored) {
+            return fallback;
         }
     }
 

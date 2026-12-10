@@ -12,6 +12,7 @@ import android.view.KeyEvent;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.List;
 
 import dev.wristkit.LinkageDiagnostics;
 import dev.wristkit.wristlive.SourceSettings;
@@ -65,7 +66,7 @@ public final class SleepLinkBridge {
         app = context.getApplicationContext();
         try {
             Class<?> callback = Class.forName(SLEEP_CALLBACK_CLASS, false, loader);
-            Class<?> sleepMgr = resolveSleepManager(loader, callback);
+            Class<?> sleepMgr = resolveSleepManager(loader, callback, app);
             if (sleepMgr == null) {
                 LinkageDiagnostics.mark("SLEEP_HOOK_UNAVAILABLE");
                 Log.w(TAG, "Sleep status manager contract not found");
@@ -96,14 +97,30 @@ public final class SleepLinkBridge {
         }
     }
 
-    private static Class<?> resolveSleepManager(ClassLoader loader, Class<?> callback)
+    private static Class<?> resolveSleepManager(ClassLoader loader, Class<?> callback, Context context)
             throws ReflectiveOperationException {
+        // 快路径：文档实测的类名。
         try {
             Class<?> candidate = Class.forName(SLEEP_MGR_CLASS, false, loader);
             if (hasFieldOfType(candidate, callback)) return candidate;
         } catch (ClassNotFoundException ignored) {
         }
-        // 首选类名对不上（宿主小版本改名）时不硬猜：结构契约不完整就降级。
+        // 宿主小版本改名时按契约扫 DEX（HyperWatchLink 的做法）：
+        // 「持有 BtProxySleepCallback 字段 + 唯一 void(String,int) 公开实例方法」。
+        List<String> candidates = DexClassScanner.filter(
+                DexClassScanner.listClassNames(context), "btproxy", "sleep");
+        for (String name : candidates) {
+            try {
+                Class<?> candidate = Class.forName(name, false, loader);
+                if (candidate != callback && hasFieldOfType(candidate, callback)
+                        && uniqueSleepActionMethod(candidate) != null) {
+                    Log.i(TAG, "Sleep manager resolved by contract: " + name);
+                    return candidate;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        Log.w(TAG, "No sleep manager among candidates " + candidates);
         return null;
     }
 

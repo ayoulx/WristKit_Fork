@@ -76,7 +76,7 @@ internal fun LinkageTabScreen(
             add("实况窗")
             if (showDnd) add("勿扰联动")
             if (showAlarm) add("闹钟联动")
-            if (SourceSettings.isSupportedPhone()) add("电量与睡眠")
+            if (SourceSettings.isSupportedPhone()) add("电量睡眠")
         }
     }
 
@@ -128,7 +128,7 @@ internal fun LinkageTabScreen(
                 when (tabs[selectedSubTab]) {
                     "实况窗" -> SuperIslandLiveSubTab(scrollModifier, bottomPadding, state, onOpenIslandSources, onRefreshState)
                     "勿扰联动" -> DndSyncSubTab(scrollModifier, bottomPadding, state, onRefreshState)
-                    "电量与睡眠" -> BatterySleepSubTab(scrollModifier, bottomPadding, onRefreshState)
+                    "电量睡眠" -> BatterySleepSubTab(scrollModifier, bottomPadding, onRefreshState)
                     else -> AlarmLinkageSubTab(scrollModifier, bottomPadding, state, onSetTargets)
                 }
             }
@@ -896,15 +896,8 @@ private fun BatterySleepSubTab(
     var wakeOff by remember { mutableStateOf(SourceSettings.isSleepDndOffOnWake(context)) }
     var pauseMedia by remember { mutableStateOf(SourceSettings.isSleepPauseMedia(context)) }
 
-    fun stepLow(current: Int, up: Boolean): Int {
-        val next = current + (if (up) 5 else -5)
-        return dev.wristkit.wristlink.BatteryAlertPolicy.clampLowThreshold(next)
-    }
-
-    fun stepCharge(current: Int, up: Boolean): Int {
-        val next = current + (if (up) 5 else -5)
-        return dev.wristkit.wristlink.BatteryAlertPolicy.clampChargeThreshold(next)
-    }
+    // 选阈值弹窗：一次只调一项，预设值一点即定。
+    var picker by remember { mutableStateOf<ThresholdPicker?>(null) }
 
     LazyColumn(
         modifier = scrollModifier
@@ -921,7 +914,7 @@ private fun BatterySleepSubTab(
             ) {
                 SuperSwitch(
                     title = "电量提醒总开关",
-                    summary = "关闭后手表 / 手机两侧提醒全部停用",
+                    summary = "关闭后手表与手机两侧提醒全部停用",
                     checked = batteryEnabled,
                     onCheckedChange = {
                         batteryEnabled = it
@@ -939,22 +932,21 @@ private fun BatterySleepSubTab(
                         SourceSettings.setBatteryWatchLowEnabled(context, it)
                     }
                 )
-                ThresholdRow(
+                BasicComponent(
                     title = "手表低电阈值",
-                    value = "$watchLowThreshold%",
                     enabled = batteryEnabled && watchLow,
-                    onMinus = {
-                        watchLowThreshold = stepLow(watchLowThreshold, up = false)
-                        SourceSettings.setBatteryWatchLowThreshold(context, watchLowThreshold)
-                    },
-                    onPlus = {
-                        watchLowThreshold = stepLow(watchLowThreshold, up = true)
-                        SourceSettings.setBatteryWatchLowThreshold(context, watchLowThreshold)
+                    onClick = { picker = ThresholdPicker.WATCH_LOW },
+                    endActions = {
+                        Text(
+                            text = "$watchLowThreshold%",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.body2
+                        )
                     }
                 )
                 SuperSwitch(
                     title = "手表充到阈值时提醒手机",
-                    summary = "默认关闭：华为健康自带满电提醒，开启后按阈值提醒",
+                    summary = "华为健康自带满电提醒，开启可自定义提醒点",
                     checked = watchCharged && batteryEnabled,
                     enabled = batteryEnabled,
                     onCheckedChange = {
@@ -962,17 +954,16 @@ private fun BatterySleepSubTab(
                         SourceSettings.setBatteryWatchChargedEnabled(context, it)
                     }
                 )
-                ThresholdRow(
+                BasicComponent(
                     title = "手表充电阈值",
-                    value = "$watchChargedThreshold%",
                     enabled = batteryEnabled && watchCharged,
-                    onMinus = {
-                        watchChargedThreshold = stepCharge(watchChargedThreshold, up = false)
-                        SourceSettings.setBatteryWatchChargedThreshold(context, watchChargedThreshold)
-                    },
-                    onPlus = {
-                        watchChargedThreshold = stepCharge(watchChargedThreshold, up = true)
-                        SourceSettings.setBatteryWatchChargedThreshold(context, watchChargedThreshold)
+                    onClick = { picker = ThresholdPicker.WATCH_CHARGE },
+                    endActions = {
+                        Text(
+                            text = "$watchChargedThreshold%",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.body2
+                        )
                     }
                 )
                 SuperSwitch(
@@ -985,17 +976,16 @@ private fun BatterySleepSubTab(
                         SourceSettings.setBatteryPhoneLowEnabled(context, it)
                     }
                 )
-                ThresholdRow(
+                BasicComponent(
                     title = "手机低电阈值",
-                    value = "$phoneLowThreshold%",
                     enabled = batteryEnabled && phoneLow,
-                    onMinus = {
-                        phoneLowThreshold = stepLow(phoneLowThreshold, up = false)
-                        SourceSettings.setBatteryPhoneLowThreshold(context, phoneLowThreshold)
-                    },
-                    onPlus = {
-                        phoneLowThreshold = stepLow(phoneLowThreshold, up = true)
-                        SourceSettings.setBatteryPhoneLowThreshold(context, phoneLowThreshold)
+                    onClick = { picker = ThresholdPicker.PHONE_LOW },
+                    endActions = {
+                        Text(
+                            text = "$phoneLowThreshold%",
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            style = MiuixTheme.textStyles.body2
+                        )
                     }
                 )
                 SuperSwitch(
@@ -1048,16 +1038,9 @@ private fun BatterySleepSubTab(
                         SourceSettings.setSleepPauseMedia(context, it)
                     }
                 )
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-
-        item {
-            SectionCard(
-                modifier = Modifier.padding(horizontal = 12.dp)
-            ) {
-                ActionButton(
-                    text = "读取当前手表状态",
+                SuperArrow(
+                    title = "读取手表状态",
+                    summary = "立即查询一次电量并刷新小组件与磁贴",
                     onClick = {
                         dev.wristkit.wristlink.WatchStatusQuery.query(context) { result ->
                             if (result != null && result.battery() >= 0) {
@@ -1068,7 +1051,10 @@ private fun BatterySleepSubTab(
                                     context,
                                     "手表电量 ${result.battery()}%" +
                                         (if (result.charging()) "（充电中）" else "") +
-                                        " · " + dev.wristkit.wristlink.WatchStatusCache.timeLabel(result.at()),
+                                        (result.at().let { at ->
+                                            val t = dev.wristkit.wristlink.WatchStatusCache.timeLabel(at)
+                                            if (t.isEmpty()) "" else " · 更新于 $t"
+                                        }),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             } else {
@@ -1082,32 +1068,72 @@ private fun BatterySleepSubTab(
                     }
                 )
             }
+            Spacer(Modifier.height(12.dp))
         }
+    }
+
+    val active = picker
+    if (active != null) {
+        val presets = when (active) {
+            ThresholdPicker.WATCH_LOW, ThresholdPicker.PHONE_LOW -> listOf(10, 15, 20, 25, 30)
+            ThresholdPicker.WATCH_CHARGE -> listOf(80, 85, 90, 95, 100)
+        }
+        val current = when (active) {
+            ThresholdPicker.WATCH_LOW -> watchLowThreshold
+            ThresholdPicker.PHONE_LOW -> phoneLowThreshold
+            ThresholdPicker.WATCH_CHARGE -> watchChargedThreshold
+        }
+        ThresholdPickerDialog(
+            title = when (active) {
+                ThresholdPicker.WATCH_LOW -> "手表低电阈值"
+                ThresholdPicker.PHONE_LOW -> "手机低电阈值"
+                ThresholdPicker.WATCH_CHARGE -> "手表充电阈值"
+            },
+            presets = presets,
+            current = current,
+            onPick = { value ->
+                when (active) {
+                    ThresholdPicker.WATCH_LOW -> {
+                        watchLowThreshold = value
+                        SourceSettings.setBatteryWatchLowThreshold(context, value)
+                    }
+                    ThresholdPicker.PHONE_LOW -> {
+                        phoneLowThreshold = value
+                        SourceSettings.setBatteryPhoneLowThreshold(context, value)
+                    }
+                    ThresholdPicker.WATCH_CHARGE -> {
+                        watchChargedThreshold = value
+                        SourceSettings.setBatteryWatchChargedThreshold(context, value)
+                    }
+                }
+                picker = null
+            },
+            onDismiss = { picker = null }
+        )
     }
 }
 
+private enum class ThresholdPicker { WATCH_LOW, PHONE_LOW, WATCH_CHARGE }
+
 @Composable
-private fun ThresholdRow(
+private fun ThresholdPickerDialog(
     title: String,
-    value: String,
-    enabled: Boolean,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
+    presets: List<Int>,
+    current: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit
 ) {
-    BasicComponent(
-        title = title,
-        summary = "步进 5%",
-        endActions = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActionButton(text = "-", onClick = onMinus, enabled = enabled, modifier = Modifier.height(32.dp))
-                Text(
-                    text = value,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    style = MiuixTheme.textStyles.body2,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                ActionButton(text = "+", onClick = onPlus, enabled = enabled, modifier = Modifier.height(32.dp))
-            }
+    CenteredMiuixDialogHost(show = true, onDismissRequest = onDismiss) {
+        Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(12.dp))
+        presets.forEach { value ->
+            BasicComponent(
+                title = "$value%",
+                summary = if (value == current) "当前" else null,
+                onClick = { onPick(value) }
+            )
         }
-    )
+        Spacer(Modifier.height(12.dp))
+        ActionButton(text = "取消", onClick = onDismiss)
+    }
 }

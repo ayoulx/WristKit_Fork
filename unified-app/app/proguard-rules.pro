@@ -2,7 +2,8 @@
 -keep class dev.wristkit.UnifiedModule { *; }
 -keep class dev.wristkit.LSPatchBridge { *; }
 -keep class dev.wristkit.DetailTrimModule { *; }
--keep class bridge.watchlink.hyperos.Module { *; }
+# 手表联动引擎：CalendarAlarmBridge 等按类名反射加载（loadClass），整个包保留。
+-keep class bridge.watchlink.hyperos.** { *; }
 
 # 注入到宿主进程的桥接代码：部分成员通过反射/框架回调访问，整体保留最稳妥。
 # 这部分代码量很小，真正的体积在 Compose 与 Kotlin 运行时上。

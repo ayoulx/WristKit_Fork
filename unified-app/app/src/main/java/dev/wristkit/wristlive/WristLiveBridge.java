@@ -114,7 +114,7 @@ public final class WristLiveBridge extends XposedModule {
                             // 扁平 extras 用于 adb 手工下发与调试，字段名与整包一致。
                             if (config == null) config = intent.getExtras();
                             if (config == null || config.isEmpty()) return;
-                            SourceSettings.notePushedConfig(config);
+                            SourceSettings.notePushedConfig(context, config);
                             XiaomiLiveRelay.applyPushed(config);
                             LinkageDiagnostics.mark("LIVE_CONFIG_PUSHED");
                             Log.i(TAG, "Config pushed, enabled=" + config.get("enabledPackages"));
