@@ -278,17 +278,142 @@ public final class DndSyncBridge extends XposedModule {
             return;
         }
         try {
+            // 旧移植只调了 nir.a(device)（把设备挂上扰动管理器），从未构造并发送
+            // 样例本身——手表当然不理。这里补全：按 watchHomeDndState 观察到的
+            // TLV 结构构造状态样例，经样例总线/扰动管理器的发送方法下发，
+            // 同时保留旧调用（部分固件由它触发同步）。
             Object disturbMgr = type("nir").getMethod("b").invoke(null);
             type("nir").getMethod("a", type(DEVICE)).invoke(disturbMgr, device);
+            boolean sent = sendDisturbCommand(device, disturbMgr, desired);
             call(context, "report_phone_dnd", flag(desired));
-            LinkageDiagnostics.mark("DND_PUSH_SENT");
-            Log.i(TAG, "Sent native 800100041 watch DND sync, on=" + desired);
+            LinkageDiagnostics.mark(sent ? "DND_PUSH_SENT" : "DND_PUSH_NO_SEND_PATH");
+            Log.i(TAG, "Phone->watch DND sync on=" + desired + " sent=" + sent);
         } catch (Throwable error) {
             call(context, "end_watch_write", null);
             LinkageDiagnostics.failure("DND_PUSH_FAILED", error);
-            Log.w(TAG, "Failed sending native 800100041 watch DND sync", error);
+            Log.w(TAG, "Failed sending watch DND sync", error);
             status("watch_error");
         }
+    }
+
+    /**
+     * 构造勿扰状态样例并寻找宿主的发送入口下发。
+     *
+     * <p>载荷镜像手表自家上报的 Wear Engine 样例布局（watchHomeDndState 的逆向），
+     * 状态字节置 0/1。发送入口按签名特征在扰动管理器（nir）与样例总线（eqe）上找
+     * （Device+样例型参数的实例方法），找不到就退回纯 best-effort。</p>
+     */
+    private boolean sendDisturbCommand(Object device, Object disturbMgr, boolean desired) {
+        byte[] payload = buildDisturbPayload(desired);
+        Object sample = createDisturbSample(desired, payload);
+        if (sample == null) return false;
+        // 候选发送器：扰动管理器优先（它就是管这条通道的），其次样例总线。
+        for (Object target : new Object[]{disturbMgr, sampleBroker()}) {
+            if (target == null) continue;
+            if (tryInvokeSend(target, device, sample)) return true;
+        }
+        return false;
+    }
+
+    /** watchHomeDndState 的镜像布局：magic|0x0504|event|0x06010207|0x0301|len=1|state|0x0808。 */
+    private static byte[] buildDisturbPayload(boolean desired) {
+        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(20);
+        buffer.putInt(0x831a8418);
+        buffer.putShort((short) 0x0504);
+        buffer.putInt(WATCH_DND_EVENT);
+        buffer.putInt(0x06010207);
+        buffer.putShort((short) 0x0301);
+        buffer.put((byte) 1);
+        buffer.put((byte) (desired ? 1 : 0));
+        buffer.putShort((short) 0x0808);
+        return buffer.array();
+    }
+
+    /** 构造 erp 样例对象：优先 (String,int,byte[]) 构造器，退回无参 + setter。 */
+    private Object createDisturbSample(boolean desired, byte[] payload) {
+        try {
+            Class<?> sampleType = type("erp");
+            for (java.lang.reflect.Constructor<?> ctor : sampleType.getDeclaredConstructors()) {
+                Class<?>[] params = ctor.getParameterTypes();
+                if (params.length == 3 && params[0] == String.class
+                        && params[1] == int.class && params[2] == byte[].class) {
+                    ctor.setAccessible(true);
+                    return ctor.newInstance("hw.device.disturb", 1, payload);
+                }
+            }
+            for (java.lang.reflect.Constructor<?> ctor : sampleType.getDeclaredConstructors()) {
+                if (ctor.getParameterTypes().length == 0) {
+                    ctor.setAccessible(true);
+                    Object sample = ctor.newInstance();
+                    invokeSetter(sample, "setSrcPkgName", String.class, "hw.device.disturb");
+                    invokeSetter(sample, "setCommandId", int.class, 1);
+                    invokeSetter(sample, "setData", byte[].class, payload);
+                    invokeSetter(sample, "a", byte[].class, payload);
+                    return sample;
+                }
+            }
+        } catch (Throwable error) {
+            Log.w(TAG, "Could not build disturb sample", error);
+        }
+        return null;
+    }
+
+    private static void invokeSetter(Object target, String name, Class<?> type, Object value) {
+        try {
+            target.getClass().getMethod(name, type).invoke(target, value);
+        } catch (ReflectiveOperationException ignored) {
+        }
+    }
+
+    private Object sampleBroker() {
+        try {
+            return type("eqe").getMethod("b").invoke(null);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 在目标对象上找形如 (Device, 样例) / (int, Device, 样例) 的实例方法并调用。 */
+    private boolean tryInvokeSend(Object target, Object device, Object sample) {
+        Class<?> sampleType = sample.getClass();
+        for (Method method : target.getClass().getMethods()) {
+            if (method.getDeclaringClass() == Object.class) continue;
+            Class<?>[] params = method.getParameterTypes();
+            if (!matchesSendShape(params, sampleType)) continue;
+            try {
+                method.setAccessible(true);
+                if (params.length == 2) {
+                    method.invoke(target, device, sample);
+                } else {
+                    method.invoke(target, 0, device, sample);
+                }
+                Log.i(TAG, "Disturb sample sent via " + target.getClass().getName()
+                        + "#" + method.getName());
+                return true;
+            } catch (Throwable ignored) {
+                // 签名像但语义不对，继续试下一个候选。
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesSendShape(Class<?>[] params, Class<?> sampleType) {
+        try {
+            Class<?> deviceType = type(DEVICE);
+            Class<?> base = type("ero");
+            if (params.length == 2) {
+                return params[0].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[0])
+                        ? (params[1].isAssignableFrom(sampleType) || base.isAssignableFrom(params[1]))
+                        : false;
+            }
+            if (params.length == 3 && (params[0] == int.class || params[0] == long.class)) {
+                boolean dev = params[1].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[1]);
+                boolean smp = params[2].isAssignableFrom(sampleType) || base.isAssignableFrom(params[2]);
+                return dev && smp;
+            }
+        } catch (ClassNotFoundException ignored) {
+        }
+        return false;
     }
 
     private boolean supportsDisturbSyncSample(Object device) {

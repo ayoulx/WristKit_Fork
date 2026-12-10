@@ -64,20 +64,61 @@ object LsposedProbe {
         val pingNotif = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_NOTIFICATION)
         val pingClock = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, CLOCK_SCOPES.first())
         val pingCalendar = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_CALENDAR)
-        if (pingHealth) {
+        // 与 Root 读库取并集：自证瞬时失败（进程刚重启、应答器还没挂上）时不误报。
+        var dbHealth = false
+        var dbNotif = false
+        var dbClock = false
+        var dbCalendar = false
+        if (rootAvailable) {
+            val db = runCatching {
+                val foundDbPath = findDbPath(runRootText) ?: return@runCatching null
+                val stageDir = Files.createTempDirectory(context.cacheDir.toPath(), "lspdb_").toFile()
+                val localDb = java.io.File(stageDir, "modules_config.db")
+                val dbBytes = runRootBytes("cat '$foundDbPath' 2>/dev/null")
+                if (dbBytes == null || !looksLikeSqlite(dbBytes)) {
+                    stageDir.delete()
+                    return@runCatching null
+                }
+                localDb.writeBytes(dbBytes)
+                val walBytes = runRootBytes("if [ -f '$foundDbPath-wal' ]; then cat '$foundDbPath-wal' 2>/dev/null; fi")
+                if (walBytes != null && walBytes.isNotEmpty()) {
+                    java.io.File(stageDir, "modules_config.db-wal").writeBytes(walBytes)
+                }
+                val result = queryWithFallback(
+                    localDb,
+                    java.io.File(stageDir, "modules_config.db-wal"),
+                    java.io.File(stageDir, "modules_config.db-shm"),
+                    android.os.Process.myUid() / 100000
+                )
+                localDb.delete()
+                stageDir.delete()
+                result
+            }.getOrNull()
+            if (db != null) {
+                dbHealth = db.scopedHealth
+                dbNotif = db.scopedNotification
+                dbClock = db.scopedClock
+                dbCalendar = db.scopedCalendar
+            }
+        }
+        val health = pingHealth || dbHealth
+        val notif = pingNotif || dbNotif
+        val clock = pingClock || dbClock
+        val calendar = pingCalendar || dbCalendar
+        if (health) {
             return LsposedCheckResult(
                 state = LsposedState.ACTIVE,
                 moduleEnabled = true,
                 scopedHealth = true,
-                scopedNotification = pingNotif,
-                scopedClock = pingClock,
-                scopedCalendar = pingCalendar,
+                scopedNotification = notif,
+                scopedClock = clock,
+                scopedCalendar = calendar,
                 headline = "LSPosed 运行正常",
                 detail = buildString {
                     append("挂载自证通过。")
-                    append(if (pingNotif) "通知管理✓　" else "通知管理✗　")
-                    append(if (pingClock) "时钟✓　" else "时钟✗　")
-                    append(if (pingCalendar) "日历✓" else "日历✗")
+                    append(if (notif) "通知管理✓　" else "通知管理✗　")
+                    append(if (clock) "时钟✓　" else "时钟✗　")
+                    append(if (calendar) "日历✓" else "日历✗")
                     append("。✗ 的作用域在 LSPosed 里补勾后重启对应应用即可。")
                 }
             )

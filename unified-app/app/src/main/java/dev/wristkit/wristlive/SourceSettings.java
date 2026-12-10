@@ -203,6 +203,15 @@ public final class SourceSettings extends ContentProvider {
             config.putBoolean("sleep_dnd_on_sleep", isSleepDndOnSleep(context));
             config.putBoolean("sleep_dnd_off_on_wake", isSleepDndOffOnWake(context));
             config.putBoolean("sleep_pause_media", isSleepPauseMedia(context));
+            // 净化（purge.*）随包下发，宿主侧 answerFallback 用快照应答。
+            config.putBoolean("purge.release_main", getPurgeSwitch(context, "purge.release_main"));
+            config.putBoolean("purge.release_on_task_removed", getPurgeSwitch(context, "purge.release_on_task_removed"));
+            config.putBoolean("purge.disable_monitors", getPurgeSwitch(context, "purge.disable_monitors"));
+            config.putBoolean("purge.disable_telemetry", getPurgeSwitch(context, "purge.disable_telemetry"));
+            config.putBoolean("purge.trim_startup_sdks", getPurgeSwitch(context, "purge.trim_startup_sdks"));
+            config.putBoolean("purge.throttle_periodic", getPurgeSwitch(context, "purge.throttle_periodic"));
+            config.putInt("purge.cloud_hours", getPurgeHours(context, "purge.cloud_hours", 6));
+            config.putInt("purge.token_hours", getPurgeHours(context, "purge.token_hours", 1));
             java.util.ArrayList<String> enabledPackages = new java.util.ArrayList<>();
             java.util.ArrayList<Integer> categories = new java.util.ArrayList<>();
             java.util.ArrayList<String> disabledPackages = new java.util.ArrayList<>();
@@ -450,6 +459,19 @@ public final class SourceSettings extends ContentProvider {
                 out.putBoolean("sleep_pause_media", cache.getBoolean("sleep_pause_media", false));
                 return out;
             }
+            case "purge_config": {
+                if (cache == null) return null;
+                Bundle out = new Bundle();
+                for (String key : new String[]{
+                        "purge.release_main", "purge.release_on_task_removed",
+                        "purge.disable_monitors", "purge.disable_telemetry",
+                        "purge.trim_startup_sdks", "purge.throttle_periodic"}) {
+                    out.putBoolean(key, cache.getBoolean(key, false));
+                }
+                out.putInt("purge.cloud_hours", cache.getInt("purge.cloud_hours", 6));
+                out.putInt("purge.token_hours", cache.getInt("purge.token_hours", 1));
+                return out;
+            }
             case "dnd_status": {
                 Bundle out = new Bundle();
                 out.putString("status", fbDndStatus);
@@ -542,6 +564,26 @@ public final class SourceSettings extends ContentProvider {
 
     public static boolean isCalendarAlarmEnabled(Context context) {
         return prefs(context).getBoolean("calendar.alarm_enabled", false);
+    }
+
+    // —— 运动健康净化（purge.*）——
+
+    public static boolean getPurgeSwitch(Context context, String key) {
+        return prefs(context).getBoolean(key, false);
+    }
+
+    public static void setPurgeSwitch(Context context, String key, boolean enabled) {
+        prefs(context).edit().putBoolean(key, enabled).apply();
+        publish(context);
+    }
+
+    public static int getPurgeHours(Context context, String key, int fallback) {
+        return prefs(context).getInt(key, fallback);
+    }
+
+    public static void setPurgeHours(Context context, String key, int hours) {
+        prefs(context).edit().putInt(key, hours).apply();
+        publish(context);
     }
 
     public static void setCalendarAlarmEnabled(Context context, boolean enabled) {

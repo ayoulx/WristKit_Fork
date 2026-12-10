@@ -73,6 +73,8 @@ public final class UnifiedModule extends XposedModule {
             startLinkExtras(param);
         }
         if (DetailTrimModule.HOST.equals(pkg) && param.isFirstPackage()) {
+            // 运动健康净化（进程/任务）：默认全关，钩子先行、开关在回调里判定。
+            dev.wristkit.purge.PurgeBridge.install(this, null, param.getClassLoader(), processName);
             if (DetailTrimModule.HOST.equals(processName)) startNativeEngine(param);
             if (!PHONE_SERVICE.equals(processName)) return;
             // 闹钟／日历联动仅小米系提供；OPPO 系实测无法可靠捕获响铃，已整体移除。

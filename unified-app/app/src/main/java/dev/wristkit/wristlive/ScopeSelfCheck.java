@@ -57,8 +57,10 @@ public final class ScopeSelfCheck {
         } catch (Throwable error) {
             Log.w(TAG, "Scope ping install failed for " + pkg + " attempt " + attempt, error);
         }
-        if (attempt < 8) {
-            long delay = Math.min(300L << attempt, 8_000L);
+        if (attempt < 20) {
+            // 进程刚起来的窗口期 Application 还没建好；重试密一点，赶在
+            // 界面第一次检测前挂上（之前 8 次退避太慢，导致要多点几次）。
+            long delay = Math.min(150L + 100L * attempt, 1_500L);
             Handler handler = new Handler(Looper.getMainLooper());
             handler.postDelayed(() -> install(pkg, attempt + 1), delay);
         }

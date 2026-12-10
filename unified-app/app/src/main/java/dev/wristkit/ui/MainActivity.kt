@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import dev.wristkit.PlatformProfile
 import dev.wristkit.ui.glass.LiquidGlassBarView
+import dev.wristkit.wristlive.SourceSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -393,7 +394,7 @@ fun AssistantApp(
     val navItems = remember(pageOrder) {
         val allItems = listOf(
             NavigationItem("首页", iconHome()),
-            NavigationItem("界面", iconTrim()),
+            NavigationItem("净化", iconTrim()),
             NavigationItem("联动", iconWatchOutline()),
             NavigationItem("设置", iconSettings())
         )
@@ -487,7 +488,7 @@ fun AssistantApp(
                     }
 
                     1 -> CollapsingPage(
-                        title = "界面精简",
+                        title = "净化",
                         onBack = onCloseHost,
                         extraBottomPadding = overlayClearance
                     ) { insets, scrollModifier ->
@@ -516,7 +517,9 @@ fun AssistantApp(
                                 showDetails = true
                             },
                             onSetTargets = onSetTargets,
-                            onRefreshState = { refreshAll(false) }
+                            // 开关类操作只触碰轻状态：全量 refreshAll 会重跑
+                            // Root 探测与 LSPosed 检测（几秒的「正在检查 Root 权限」）。
+                            onRefreshState = { state = state.copy(loading = false) }
                         )
                     }
 
@@ -923,7 +926,7 @@ private fun TrimTabScreen(
     state: UnifiedConfigState,
     onSetTargets: (List<SwitchTarget>, Boolean) -> Unit
 ) {
-    val pages = remember { listOf("今日", "运动", "设备", "我的", "底栏") }
+    val pages = remember { listOf("今日", "运动", "设备", "我的", "底栏", "进程", "任务") }
     val globalEnabled = state.canWrite && (state.layoutSwitches["enabled"] ?: true)
 
     Column(
@@ -982,6 +985,18 @@ private fun TrimTabScreen(
                 onSetTargets = onSetTargets
             )
 
+            4 -> InlineSectionList(
+                sections = ConfigStore.bottomNavSections,
+                scrollModifier = scrollModifier,
+                bottomPadding = insets.calculateBottomPadding(),
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = globalEnabled,
+                onSetTargets = onSetTargets
+            )
+
+            5 -> PurgeProcessTab(scrollModifier, insets.calculateBottomPadding())
+            6 -> PurgeTaskTab(scrollModifier, insets.calculateBottomPadding())
             else -> InlineSectionList(
                 sections = ConfigStore.bottomNavSections,
                 scrollModifier = scrollModifier,
@@ -991,6 +1006,154 @@ private fun TrimTabScreen(
                 pageEnabled = globalEnabled,
                 onSetTargets = onSetTargets
             )
+        }
+    }
+}
+
+// —— 净化：进程 / 任务（移植自 HyperWatchLink 运动健康净化，开关默认全关）——
+
+@Composable
+private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
+    val context = LocalContext.current
+    var releaseMain by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.release_main"))
+    }
+    var releaseOnTaskRemoved by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.release_on_task_removed"))
+    }
+    LazyColumn(
+        modifier = scrollModifier.fillMaxSize().overScrollVertical(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
+    ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                SuperSwitch(
+                    title = "释放闲置主进程",
+                    summary = "后台空闲时自动释放主进程，保留进行中的运动与活跃服务",
+                    checked = releaseMain,
+                    onCheckedChange = {
+                        releaseMain = it
+                        SourceSettings.setPurgeSwitch(context, "purge.release_main", it)
+                    }
+                )
+                SuperSwitch(
+                    title = "退后台彻底净化",
+                    summary = "切后台、锁屏或划卡后释放辅助进程；运动记录、固件升级或传输时请保持前台",
+                    checked = releaseOnTaskRemoved,
+                    onCheckedChange = {
+                        releaseOnTaskRemoved = it
+                        SourceSettings.setPurgeSwitch(context, "purge.release_on_task_removed", it)
+                    }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "说明")
+            SectionCard {
+                Text(
+                    text = "后台仅保留 :PhoneService 与 :DaemonService（手表同步与通知监听）。" +
+                        "修改开关后需停止运动健康生效（建议重启手机）。" +
+                        "宿主基线 17.0.10.330，其他版本按接口逐项检查兼容。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PurgeTaskTab(scrollModifier: Modifier, bottomPadding: Dp) {
+    val context = LocalContext.current
+    var disableMonitors by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.disable_monitors"))
+    }
+    var disableTelemetry by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.disable_telemetry"))
+    }
+    var trimSdks by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.trim_startup_sdks"))
+    }
+    var throttlePeriodic by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.throttle_periodic"))
+    }
+    var cloudHours by remember {
+        mutableIntStateOf(SourceSettings.getPurgeHours(context, "purge.cloud_hours", 6))
+    }
+    var tokenHours by remember {
+        mutableIntStateOf(SourceSettings.getPurgeHours(context, "purge.token_hours", 1))
+    }
+    LazyColumn(
+        modifier = scrollModifier.fillMaxSize().overScrollVertical(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
+    ) {
+        item {
+            SmallTitle(text = "任务精简")
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                SuperSwitch(
+                    title = "关闭监控与启动冗余",
+                    summary = "停用性能/ANR 监控、日志上传、广告预加载及自动更新检查",
+                    checked = disableMonitors && disableTelemetry && trimSdks,
+                    onCheckedChange = {
+                        disableMonitors = it
+                        disableTelemetry = it
+                        trimSdks = it
+                        SourceSettings.setPurgeSwitch(context, "purge.disable_monitors", it)
+                        SourceSettings.setPurgeSwitch(context, "purge.disable_telemetry", it)
+                        SourceSettings.setPurgeSwitch(context, "purge.trim_startup_sdks", it)
+                    }
+                )
+                SuperSwitch(
+                    title = "精简后台周期任务",
+                    summary = "暂停手机计步与闲置小组件任务，保留手表同步",
+                    checked = throttlePeriodic,
+                    onCheckedChange = {
+                        throttlePeriodic = it
+                        SourceSettings.setPurgeSwitch(context, "purge.throttle_periodic", it)
+                    }
+                )
+                if (throttlePeriodic) {
+                    BasicComponent(
+                        title = "后台云同步间隔",
+                        enabled = true,
+                        onClick = {
+                            cloudHours = if (cloudHours >= 12) 1 else cloudHours + 1
+                            SourceSettings.setPurgeHours(context, "purge.cloud_hours", cloudHours)
+                        },
+                        endActions = {
+                            Text(
+                                text = "${cloudHours} 小时",
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                style = MiuixTheme.textStyles.body2
+                            )
+                        }
+                    )
+                    BasicComponent(
+                        title = "账号刷新间隔",
+                        enabled = true,
+                        onClick = {
+                            tokenHours = if (tokenHours >= 12) 1 else tokenHours + 1
+                            SourceSettings.setPurgeHours(context, "purge.token_hours", tokenHours)
+                        },
+                        endActions = {
+                            Text(
+                                text = "${tokenHours} 小时",
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                style = MiuixTheme.textStyles.body2
+                            )
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "说明")
+            SectionCard {
+                Text(
+                    text = "「关闭监控与启动冗余」聚合三项：性能/ANR 监控、遥测上报、" +
+                        "推送与广告 SDK 预热。周期任务的云同步/账号刷新间隔点按循环调整（1–12 小时）。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
         }
     }
 }
