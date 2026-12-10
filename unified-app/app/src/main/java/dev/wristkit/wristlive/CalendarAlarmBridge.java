@@ -215,7 +215,7 @@ public final class CalendarAlarmBridge {
 
     private static boolean isEnabled(Context app) {
         try {
-            Bundle result = app.getContentResolver().call(SourceSettings.URI, "calendar_config", null, null);
+            Bundle result = SourceSettings.callHost(app, "calendar_config", null, null);
             return result != null && result.getBoolean("enabled");
         } catch (RuntimeException error) {
             Log.w(TAG, "Calendar alarm setting unavailable", error);

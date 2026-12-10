@@ -297,12 +297,11 @@ public final class BatteryAlertBridge {
         }
     }
 
-    // —— 配置读取（跨进程，走 SourceSettings Provider）——
+    // —— 配置读取（跨进程，走 SourceSettings Provider，不可达时有广播快照兜底）——
 
     private Bundle hostConfig() {
         try {
-            Bundle result = app.getContentResolver().call(
-                    SourceSettings.URI, "battery_config", null, null);
+            Bundle result = SourceSettings.callHost(app, "battery_config", null, null);
             return result != null ? result : Bundle.EMPTY;
         } catch (RuntimeException error) {
             return Bundle.EMPTY;

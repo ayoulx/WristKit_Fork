@@ -206,8 +206,7 @@ public final class SleepLinkBridge {
 
     private Bundle hostConfig() {
         try {
-            Bundle result = app.getContentResolver().call(
-                    SourceSettings.URI, "sleep_config", null, null);
+            Bundle result = SourceSettings.callHost(app, "sleep_config", null, null);
             return result != null ? result : Bundle.EMPTY;
         } catch (RuntimeException error) {
             return Bundle.EMPTY;

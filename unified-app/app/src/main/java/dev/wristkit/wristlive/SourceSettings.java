@@ -89,6 +89,14 @@ public final class SourceSettings extends ContentProvider {
 
     /** Provider 不可达日志的限流时间戳（elapsedRealtime）。 */
     private static volatile long unreachableLoggedAt;
+    /**
+     * 宿主进程内的配置缓存：界面广播（{@link #ACTION_PUSH_CONFIG}）推来的完整快照。
+     *
+     * <p>宿主（targetSdk 35）受 Android 11+ 包可见性限制可能解析不到本应用的
+     * Provider（{@code Failed to find provider}）。此时 {@link #callHost} 用这份
+     * 缓存应答只读查询，保证勿扰 / 电量 / 入睡联动不会因通道不可用而整体失效。
+     */
+    private static volatile Bundle pushedConfig;
     private int expectedWatch = -1;
     private int expectedPhone = -1;
     private long watchEchoUntil;
@@ -135,6 +143,13 @@ public final class SourceSettings extends ContentProvider {
      * <p>宿主收到后写入进程内缓存，{@code XiaomiLiveRelay} 优先使用它，
      * 不再依赖跨进程 Provider 是否可见。
      */
+    /** 记录界面广播推来的配置快照（宿主各进程由 ACTION_PUSH_CONFIG 接收器调用）。 */
+    public static void notePushedConfig(Bundle config) {
+        if (config != null && !config.isEmpty()) {
+            pushedConfig = new Bundle(config);
+        }
+    }
+
     public static void pushConfig(Context context) {
         if (context == null) return;
         try {
@@ -145,6 +160,23 @@ public final class SourceSettings extends ContentProvider {
             config.putBoolean("syncCall", isSyncCall(context));
             config.putBoolean("probe", prefs(context).getBoolean("live.probe", false));
             config.putInt("progressTemplate", getProgressTemplate(context));
+            // 联动 / 电量 / 入睡配置随包下发：Provider 不可达时宿主侧按这份快照应答。
+            config.putBoolean("linkageEnabled", isLinkageEnabled(context));
+            config.putInt("dndMode", getDndMode(context));
+            config.putLong("dndRequest", prefs(context).getLong(KEY_DND_REQUEST, 0));
+            config.putStringArray("dndPassApps", getDndPassApps(context).toArray(new String[0]));
+            config.putBoolean("calendarAlarmEnabled", isCalendarAlarmEnabled(context));
+            config.putBoolean("batteryEnabled", isBatteryEnabled(context));
+            config.putBoolean("watch_low_enabled", isBatteryWatchLowEnabled(context));
+            config.putInt("watch_low_threshold", getBatteryWatchLowThreshold(context));
+            config.putBoolean("watch_charged_enabled", isBatteryWatchChargedEnabled(context));
+            config.putInt("watch_charged_threshold", getBatteryWatchChargedThreshold(context));
+            config.putBoolean("phone_low_enabled", isBatteryPhoneLowEnabled(context));
+            config.putInt("phone_low_threshold", getBatteryPhoneLowThreshold(context));
+            config.putBoolean("phone_full_enabled", isBatteryPhoneFullEnabled(context));
+            config.putBoolean("sleep_dnd_on_sleep", isSleepDndOnSleep(context));
+            config.putBoolean("sleep_dnd_off_on_wake", isSleepDndOffOnWake(context));
+            config.putBoolean("sleep_pause_media", isSleepPauseMedia(context));
             java.util.ArrayList<String> enabledPackages = new java.util.ArrayList<>();
             java.util.ArrayList<Integer> categories = new java.util.ArrayList<>();
             java.util.ArrayList<String> disabledPackages = new java.util.ArrayList<>();
@@ -253,12 +285,12 @@ public final class SourceSettings extends ContentProvider {
                             "acquireContentProviderClient returned null for " + URI
                                     + " (host cannot start this app on current ROM)");
                 }
-                return null;
+                return answerLocal(method);
             }
             return client.call(method, arg, extras);
         } catch (RemoteException | RuntimeException error) {
             android.util.Log.w("SourceSettings", "callHost(" + method + ") failed", error);
-            return null;
+            return answerLocal(method);
         } finally {
             if (client != null) {
                 try {
@@ -267,6 +299,50 @@ public final class SourceSettings extends ContentProvider {
                     // 关闭失败不影响本次结果。
                 }
             }
+        }
+    }
+
+    /**
+     * Provider 不可达时用界面广播推来的配置快照应答只读查询。
+     *
+     * <p>只覆盖读方法；写类握手（{@code watch_changed} 等）仍走 Provider——
+     * 快照里没有这些进程态。拿不到快照时返回 null，调用方维持原有降级行为。
+     */
+    private static Bundle answerLocal(String method) {
+        Bundle cache = pushedConfig;
+        if (cache == null) return null;
+        Bundle out = new Bundle();
+        switch (method) {
+            case "linkage_config":
+                out.putBoolean("enabled", cache.getBoolean("linkageEnabled", false));
+                return out;
+            case "dnd_config":
+                out.putInt("mode", cache.getInt("dndMode", DND_OFF));
+                out.putLong("request", cache.getLong("dndRequest", 0L));
+                out.putStringArray("dndPassApps", cache.getStringArray("dndPassApps"));
+                return out;
+            case "calendar_config":
+                out.putBoolean("enabled", cache.getBoolean("linkageEnabled", false)
+                        && cache.getBoolean("calendarAlarmEnabled", false));
+                return out;
+            case "battery_config":
+                out.putBoolean("battery_enabled", cache.getBoolean("batteryEnabled", true));
+                out.putBoolean("watch_low_enabled", cache.getBoolean("watch_low_enabled", true));
+                out.putInt("watch_low_threshold", cache.getInt("watch_low_threshold", 20));
+                out.putBoolean("watch_charged_enabled", cache.getBoolean("watch_charged_enabled", false));
+                out.putInt("watch_charged_threshold", cache.getInt("watch_charged_threshold", 100));
+                out.putBoolean("phone_low_enabled", cache.getBoolean("phone_low_enabled", true));
+                out.putInt("phone_low_threshold", cache.getInt("phone_low_threshold", 20));
+                out.putBoolean("phone_full_enabled", cache.getBoolean("phone_full_enabled", true));
+                return out;
+            case "sleep_config":
+                out.putBoolean("linkage_enabled", cache.getBoolean("linkageEnabled", false));
+                out.putBoolean("sleep_dnd_on_sleep", cache.getBoolean("sleep_dnd_on_sleep", false));
+                out.putBoolean("sleep_dnd_off_on_wake", cache.getBoolean("sleep_dnd_off_on_wake", false));
+                out.putBoolean("sleep_pause_media", cache.getBoolean("sleep_pause_media", false));
+                return out;
+            default:
+                return null;
         }
     }
 

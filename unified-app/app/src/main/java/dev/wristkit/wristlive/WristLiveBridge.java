@@ -95,10 +95,17 @@ public final class WristLiveBridge extends XposedModule {
                             main.post(replay);
                         }
                     };
-                    currentListener.getContentResolver().registerContentObserver(
-                            SourceSettings.LINKAGE_URI, false, settingsObserver);
-                    // ColorOS 上宿主受包可见性限制（targetSdk 35 + Android 11 规则），
-                    // 解析不到本模块的配置 Provider。界面侧改为广播推送配置，
+                    // 宿主受包可见性限制时这里会抛 SecurityException（Failed to find provider），
+                    // 不能让它把后面的配置接收器注册一并炸掉——配置广播才是主通道。
+                    try {
+                        currentListener.getContentResolver().registerContentObserver(
+                                SourceSettings.LINKAGE_URI, false, settingsObserver);
+                    } catch (RuntimeException error) {
+                        settingsObserver = null;
+                        LinkageDiagnostics.mark("LIVE_CONFIG_OBSERVER_UNAVAILABLE");
+                        Log.w(TAG, "Could not observe linkage config URI", error);
+                    }
+                    // 界面侧广播推送配置（Provider 不可达时的主通道），
                     // 这里动态注册接收器把它收进进程内缓存。
                     configReceiver = new BroadcastReceiver() {
                         @Override public void onReceive(Context context, Intent intent) {
@@ -107,6 +114,7 @@ public final class WristLiveBridge extends XposedModule {
                             // 扁平 extras 用于 adb 手工下发与调试，字段名与整包一致。
                             if (config == null) config = intent.getExtras();
                             if (config == null || config.isEmpty()) return;
+                            SourceSettings.notePushedConfig(config);
                             XiaomiLiveRelay.applyPushed(config);
                             LinkageDiagnostics.mark("LIVE_CONFIG_PUSHED");
                             Log.i(TAG, "Config pushed, enabled=" + config.get("enabledPackages"));

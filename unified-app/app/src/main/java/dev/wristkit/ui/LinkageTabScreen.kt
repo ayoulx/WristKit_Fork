@@ -66,7 +66,6 @@ internal fun LinkageTabScreen(
     val context = LocalContext.current
     var selectedSubTab by remember { mutableIntStateOf(0) }
     var enabled by remember { mutableStateOf(SourceSettings.isLinkageEnabled(context)) }
-    var showBeta by remember { mutableStateOf(false) }
     val canEnable = !state.inProcessMode && !state.loading && state.rootAvailable
         && state.hostInstalled && state.lsposed.isCoreReady && SourceSettings.isSupportedPhone()
     // 勿扰联动与闹钟联动仅小米系提供：OPPO 系实测无法可靠实现，入口直接隐藏。
@@ -103,7 +102,13 @@ internal fun LinkageTabScreen(
                     enabled = canEnable,
                     onCheckedChange = { turnOn ->
                         if (turnOn) {
-                            showBeta = true
+                            LinkageBetaGate.onConfirm = {
+                                if (canEnable) {
+                                    SourceSettings.setLinkageEnabled(context, true)
+                                    enabled = true
+                                }
+                            }
+                            LinkageBetaGate.show.value = true
                         } else {
                             SourceSettings.setLinkageEnabled(context, false)
                             enabled = false
@@ -128,23 +133,22 @@ internal fun LinkageTabScreen(
                 }
             }
         }
-
-        LinkageBetaDialog(
-            show = showBeta && canEnable,
-            onCancel = { showBeta = false },
-            onConfirm = {
-                if (canEnable) {
-                    SourceSettings.setLinkageEnabled(context, true)
-                    enabled = true
-                }
-                showBeta = false
-            }
-        )
     }
 }
 
+/**
+ * 联动 Beta 确认弹窗的全局挂载点。
+ *
+ * 弹窗的遮罩要盖住标题栏与底栏，只能画在根布局层（{@code MainActivity} 的根 Box），
+ * 这里用一个极小的状态对象把触发（本页开关）与挂载（根布局）接起来。
+ */
+internal object LinkageBetaGate {
+    val show = mutableStateOf(false)
+    var onConfirm: () -> Unit = {}
+}
+
 @Composable
-private fun LinkageBetaDialog(show: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
+internal fun LinkageBetaDialog(show: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     var remaining by remember(show) { mutableIntStateOf(10) }
     LaunchedEffect(show) {
         if (!show) return@LaunchedEffect

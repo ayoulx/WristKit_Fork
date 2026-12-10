@@ -5,7 +5,10 @@ import dev.wristkit.LinkageDiagnostics;
 import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.os.Bundle;
 import android.os.Handler;
@@ -152,6 +155,19 @@ public final class DndSyncBridge extends XposedModule {
                         handler.postDelayed(readPhone, 180);
                     }
                 });
+        // 界面广播配置快照：Provider 不可达时 callHost 的兜底数据源。
+        try {
+            context.registerReceiver(new BroadcastReceiver() {
+                @Override public void onReceive(Context receiverContext, Intent intent) {
+                    if (intent == null) return;
+                    Bundle config = intent.getBundleExtra(SourceSettings.EXTRA_CONFIG);
+                    if (config == null) config = intent.getExtras();
+                    if (config != null && !config.isEmpty()) SourceSettings.notePushedConfig(config);
+                }
+            }, new IntentFilter(SourceSettings.ACTION_PUSH_CONFIG), Context.RECEIVER_EXPORTED);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Could not register config push receiver", error);
+        }
         registerSyncRequestObserver();
         Log.i(TAG, "Phone DND observer ready in " + process);
     }
@@ -163,15 +179,22 @@ public final class DndSyncBridge extends XposedModule {
             return;
         }
         phoneSyncRequest = config.getLong("request");
-        context.getContentResolver().registerContentObserver(SourceSettings.DND_REQUEST_URI,
-                false, new ContentObserver(handler) {
-                    @Override public void onChange(boolean selfChange) {
-                        long request = call(context, "dnd_config", null).getLong("request");
-                        if (request == phoneSyncRequest) return;
-                        phoneSyncRequest = request;
-                        enqueuePhone(SourceSettings.isPhoneDndActive(context));
-                    }
-                });
+        try {
+            context.getContentResolver().registerContentObserver(SourceSettings.DND_REQUEST_URI,
+                    false, new ContentObserver(handler) {
+                        @Override public void onChange(boolean selfChange) {
+                            long request = call(context, "dnd_config", null).getLong("request");
+                            if (request == phoneSyncRequest) return;
+                            phoneSyncRequest = request;
+                            enqueuePhone(SourceSettings.isPhoneDndActive(context));
+                        }
+                    });
+        } catch (RuntimeException error) {
+            // Provider 可见性受限时手动同步观察器挂不上；勿扰主链路不受影响。
+            LinkageDiagnostics.mark("DND_REQUEST_OBSERVER_UNAVAILABLE");
+            Log.w(TAG, "Could not observe manual DND sync requests", error);
+            return;
+        }
         Log.i(TAG, "Manual DND sync observer ready in " + process);
     }
 

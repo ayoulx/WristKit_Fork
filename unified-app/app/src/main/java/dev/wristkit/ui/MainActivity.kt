@@ -659,6 +659,16 @@ fun AssistantApp(
                 showOnboarding.value = false
             }
         )
+
+        // 联动 Beta 确认弹窗挂根层：遮罩要盖住标题栏与底栏。
+        LinkageBetaDialog(
+            show = LinkageBetaGate.show.value,
+            onCancel = { LinkageBetaGate.show.value = false },
+            onConfirm = {
+                LinkageBetaGate.show.value = false
+                LinkageBetaGate.onConfirm()
+            }
+        )
     }
 }
 
