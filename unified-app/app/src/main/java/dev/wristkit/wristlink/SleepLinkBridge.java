@@ -65,7 +65,12 @@ public final class SleepLinkBridge {
         if (hookReady || context == null) return;
         app = context.getApplicationContext();
         try {
-            Class<?> callback = Class.forName(SLEEP_CALLBACK_CLASS, false, loader);
+            Class<?> callback = resolveSleepCallback(loader, app);
+            if (callback == null) {
+                LinkageDiagnostics.mark("SLEEP_HOOK_UNAVAILABLE");
+                Log.w(TAG, "Sleep callback class not found");
+                return;
+            }
             Class<?> sleepMgr = resolveSleepManager(loader, callback, app);
             if (sleepMgr == null) {
                 LinkageDiagnostics.mark("SLEEP_HOOK_UNAVAILABLE");
@@ -97,6 +102,27 @@ public final class SleepLinkBridge {
         }
     }
 
+    private static Class<?> resolveSleepCallback(ClassLoader loader, Context context) {
+        // 快路径：文档实测的回调接口名。
+        try {
+            return Class.forName(SLEEP_CALLBACK_CLASS, false, loader);
+        } catch (ClassNotFoundException ignored) {
+        }
+        // 宿主改混淆名时按特征找：btproxy 包下的 callback 接口（持有 (String,int) 形状的方法）。
+        for (String name : DexClassScanner.filter(
+                DexClassScanner.listClassNames(context), "btproxy", "callback")) {
+            try {
+                Class<?> candidate = Class.forName(name, false, loader);
+                if (candidate.isInterface() && uniqueSleepActionMethod(candidate) != null) {
+                    Log.i(TAG, "Sleep callback resolved by contract: " + name);
+                    return candidate;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
     private static Class<?> resolveSleepManager(ClassLoader loader, Class<?> callback, Context context)
             throws ReflectiveOperationException {
         // 快路径：文档实测的类名。
@@ -105,10 +131,10 @@ public final class SleepLinkBridge {
             if (hasFieldOfType(candidate, callback)) return candidate;
         } catch (ClassNotFoundException ignored) {
         }
-        // 宿主小版本改名时按契约扫 DEX（HyperWatchLink 的做法）：
-        // 「持有 BtProxySleepCallback 字段 + 唯一 void(String,int) 公开实例方法」。
+        // 按契约扫 DEX（HyperWatchLink 的做法）：「持有回调字段 + 唯一 void(String,int)
+        // 公开实例方法」。管理类可能被混淆成无意义名字，所以只按包过滤不按类名。
         List<String> candidates = DexClassScanner.filter(
-                DexClassScanner.listClassNames(context), "btproxy", "sleep");
+                DexClassScanner.listClassNames(context), "btproxy");
         for (String name : candidates) {
             try {
                 Class<?> candidate = Class.forName(name, false, loader);
@@ -120,7 +146,7 @@ public final class SleepLinkBridge {
             } catch (Throwable ignored) {
             }
         }
-        Log.w(TAG, "No sleep manager among candidates " + candidates);
+        Log.w(TAG, "No sleep manager among candidates " + candidates.size() + " btproxy classes");
         return null;
     }
 

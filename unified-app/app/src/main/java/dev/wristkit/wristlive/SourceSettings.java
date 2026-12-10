@@ -346,6 +346,39 @@ public final class SourceSettings extends ContentProvider {
     private static volatile boolean fbPhoneSuppress = true;
     private static volatile String fbDndStatus = "";
 
+    /**
+     * 兜底握手的联动记录：内存 + 宿主 no_backup 下的小文件（界面经 Root 读取展示）。
+     * Provider 可达时记录走 {@code recordDndSync} 进应用 prefs，两条路互补。
+     */
+    private static volatile String fbLastDirection = "";
+    private static volatile long fbLastSyncAt;
+    private static volatile int fbLastSyncState = 2;
+
+    private static void recordFallbackSync(String direction, int state) {
+        long now = System.currentTimeMillis();
+        fbLastDirection = direction;
+        fbLastSyncAt = now;
+        fbLastSyncState = state;
+        try {
+            Context app = cachedHostContext;
+            if (app == null) return;
+            java.io.File dir = new java.io.File(app.getNoBackupFilesDir(), "huawei_trim");
+            if (!dir.isDirectory() && !dir.mkdirs()) return;
+            java.io.File file = new java.io.File(dir, "dnd_record.json");
+            org.json.JSONObject json = new org.json.JSONObject();
+            json.put("direction", direction);
+            json.put("time", now);
+            json.put("state", state);
+            java.io.Writer writer = new java.io.FileWriter(file, false);
+            try {
+                writer.write(json.toString());
+            } finally {
+                writer.close();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static Bundle snapshot() {
         Bundle cache = pushedConfig;
         if (cache != null) return cache;
@@ -420,11 +453,22 @@ public final class SourceSettings extends ContentProvider {
             case "dnd_status": {
                 Bundle out = new Bundle();
                 out.putString("status", fbDndStatus);
+                out.putString("direction", fbLastDirection);
+                out.putLong("time", fbLastSyncAt);
+                out.putInt("state", fbLastSyncState);
                 return out;
             }
-            case "begin_watch_write":
+            case "begin_watch_write": {
+                // 与 Provider 语义一致：记下回声窗口并放行。allowed=false 会让
+                // 手机→手表的勿扰写表在发送前就退出——这是该方向一直失效的根因。
+                int state = parseIntOr(arg, 2);
+                fbExpectedWatch = state;
+                fbWatchEchoUntil = android.os.SystemClock.elapsedRealtime() + 8_000L;
                 fbLastWatchWriteAt = android.os.SystemClock.elapsedRealtime();
-                return new Bundle();
+                Bundle out = new Bundle();
+                out.putBoolean("allowed", true);
+                return out;
+            }
             case "end_watch_write": {
                 if (fbExpectedWatch == FB_NOT_SET
                         && android.os.SystemClock.elapsedRealtime() - fbLastWatchWriteAt < 3_000L) {
@@ -434,9 +478,12 @@ public final class SourceSettings extends ContentProvider {
             }
             case "report_watch_dnd": {
                 fbLastWatchState = parseIntOr(arg, 2);
+                recordFallbackSync("watch_to_phone", fbLastWatchState);
                 return new Bundle();
             }
             case "report_phone_dnd":
+                recordFallbackSync("phone_to_watch", parseIntOr(arg, 2));
+                return new Bundle();
             case "report_phone_guard":
                 return new Bundle();
             case "watch_changed":

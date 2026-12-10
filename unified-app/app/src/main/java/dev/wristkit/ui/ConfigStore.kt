@@ -1427,6 +1427,22 @@ object ConfigStore {
     }
 
     /**
+     * 读宿主侧的勿扰联动记录（兜底握手写在宿主 no_backup 下）。
+     * Provider 可达时记录走应用 prefs；不可达时界面用这条 Root 读路径展示。
+     * 返回 (direction, time, state)，无记录返回 null。
+     */
+    suspend fun readDndRecord(context: Context): Triple<String, Long, Int>? = withContext(Dispatchers.IO) {
+        val raw = runRoot("cat /data/data/com.huawei.health/no_backup/huawei_trim/dnd_record.json 2>/dev/null")
+            ?: return@withContext null
+        try {
+            val json = org.json.JSONObject(raw.trim())
+            Triple(json.getString("direction"), json.getLong("time"), json.getInt("state"))
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
      * 清理运行日志：模块自身的 trace/diagnostic 日志直接删；
      * 宿主（华为运动健康 / 时钟 / 通知管理）侧的日志走 root 删。
      * 返回给用户看的摘要（"已清理…"），失败返回 null。

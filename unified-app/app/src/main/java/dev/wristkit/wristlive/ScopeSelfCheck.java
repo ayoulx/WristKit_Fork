@@ -41,11 +41,12 @@ public final class ScopeSelfCheck {
                 Context context = ((Context) app).getApplicationContext();
                 BroadcastReceiver receiver = new BroadcastReceiver() {
                     @Override public void onReceive(Context receiverContext, Intent intent) {
-                        if (intent == null || !isOrderedBroadcast()) return;
+                        if (intent == null) return;
                         Bundle data = new Bundle();
                         data.putString("pkg", context.getPackageName());
                         data.putString("process", String.valueOf(android.os.Process.myPid()));
-                        setResultExtras(data);
+                        // 回包经 PendingReply 令牌（有序广播 result 通道在可见性受限时回不来）。
+                        dev.wristkit.wristlink.PendingReply.reply(context, intent, data);
                     }
                 };
                 context.registerReceiver(receiver, new IntentFilter(ACTION),
@@ -64,31 +65,21 @@ public final class ScopeSelfCheck {
     }
 
     /**
-     * 向目标包发挂载自证查询。收到应答回调 true；超时（1.5 秒）回调 false。
+     * 向目标包发挂载自证查询（PendingReply 回包）。收到应答 true；超时 false。
      * 同步阻塞版，供后台线程使用。
      */
     public static boolean queryBlocking(Context context, String pkg) {
         if (context == null || pkg == null) return false;
+        java.util.concurrent.atomic.AtomicReference<Bundle> result = new java.util.concurrent.atomic.AtomicReference<>();
         CountDownLatch latch = new CountDownLatch(1);
-        Map<String, Boolean> hit = new ConcurrentHashMap<>();
-        Handler main = new Handler(Looper.getMainLooper());
-        Intent request = new Intent(ACTION).setPackage(pkg);
+        dev.wristkit.wristlink.PendingReply.query(context, pkg, ACTION, null, 1_500L, data -> {
+            result.set(data);
+            latch.countDown();
+        });
         try {
-            context.sendOrderedBroadcast(request, null, (String) null,
-                    new BroadcastReceiver() {
-                        @Override public void onReceive(Context receiverContext, Intent response) {
-                            Bundle data = getResultExtras(false);
-                            hit.put("ok", data != null && pkg.equals(data.getString("pkg")));
-                            latch.countDown();
-                        }
-                    }, main, 0, null, null);
-        } catch (RuntimeException error) {
-            Log.w(TAG, "Scope ping send failed for " + pkg, error);
-            return false;
-        }
-        try {
-            // 发送方没有应答器命中时有序广播也会立即回调，这里主要防 ROM 丢广播。
-            return latch.await(1_500, TimeUnit.MILLISECONDS) && Boolean.TRUE.equals(hit.get("ok"));
+            return latch.await(2_000, TimeUnit.MILLISECONDS)
+                    && result.get() != null
+                    && pkg.equals(result.get().getString("pkg"));
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;

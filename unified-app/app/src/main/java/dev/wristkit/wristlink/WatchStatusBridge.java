@@ -242,20 +242,19 @@ public final class WatchStatusBridge {
 
     private void registerQueryReceiver() {
         try {
-            // 宿主进程受包可见性限制，getPackageUid("dev.wristkit") 会抛
-            // NameNotFoundException。发送方带 shareIdentity 时按包名校验；
-            // 取不到包名（旧发送端）时退回「非系统 UID」放行，响应里不带敏感数据。
+            // 早期版本用 getSentFromUid 校验发送方——宿主看不见 dev.wristkit 时
+            // 该值被屏蔽，请求被自己的守卫误杀（注册成功却永远没有应答）。
+            // 回包内容（电量/连接态）无敏感性，不再校验身份。
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) {
-                    if (!isOrderedBroadcast() || getSentFromUid() < 10_000) return;
-                    String sender = getSentFromPackage();
-                    if (sender != null && !APP_PKG.equals(sender)) return;
+                    if (intent == null) return;
                     String request = intent.getStringExtra(WatchStatusQuery.EXTRA_REQUEST);
                     if (request == null || request.length() > 64) return;
+                    LinkageDiagnostics.mark("WATCH_STATUS_QUERY_RECV");
                     // 现算连接态再应答；电量仍走被动缓存（与 HyperWatchLink 一致，不主动发 TLV 查询）。
                     HostStatus status = readHostStatus();
                     lastStatus = status;
-                    setResultExtras(buildResult(request, status));
+                    PendingReply.reply(context, intent, buildResult(request, status));
                     LinkageDiagnostics.mark("WATCH_STATUS_QUERY_ANSWERED");
                 }
             };

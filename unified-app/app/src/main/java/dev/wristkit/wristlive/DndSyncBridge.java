@@ -223,7 +223,10 @@ public final class DndSyncBridge extends XposedModule {
             Object device = connectedDevice();
             String id = deviceId(device);
             if (device == null || id == null || id.isEmpty()) {
-                if (isPhoneServiceProcess()) status("watch_disconnected");
+                if (isPhoneServiceProcess()) {
+                    LinkageDiagnostics.mark("DND_PUSH_NO_DEVICE");
+                    status("watch_disconnected");
+                }
                 return;
             }
             boolean supportsSampleDisturb = supportsDisturbSyncSample(device);
@@ -232,12 +235,17 @@ public final class DndSyncBridge extends XposedModule {
 
             if (isPhoneServiceProcess()) {
                 if (supportsSampleDisturb) {
+                    LinkageDiagnostics.mark("DND_PUSH_SAMPLE");
                     sendNativeDisturbSample(device, desired);
-                } else if (!supportsLegacyAvoid) {
-                    // HarmonyOS 5.1+ / Watch OS 6.0 wearables (e.g. FIT 5 Pro) restrict watch
-                    // Control Center Scenario Mode switching to HarmonyOS NEXT dsoftbus.
-                    call(context, "report_phone_guard", flag(desired));
-                    Log.i(TAG, "Phone->watch DND guard active=" + desired + " (watch dsoftbus-only)");
+                } else {
+                    // 能力位没报 disturb_sync_sample 的表（GT 6 Pro 等）也要试发：
+                    // 样例 TLV 是设置写入，不支持的表会忽略；按能力位静默跳过
+                    // 等于手机→手表方向在新表上永远缺失（实测确实如此）。
+                    LinkageDiagnostics.mark("DND_PUSH_BEST_EFFORT");
+                    sendNativeDisturbSample(device, desired);
+                    if (!supportsLegacyAvoid) {
+                        call(context, "report_phone_guard", flag(desired));
+                    }
                 }
                 return;
             }
@@ -265,14 +273,19 @@ public final class DndSyncBridge extends XposedModule {
     }
 
     private void sendNativeDisturbSample(Object device, boolean desired) {
-        if (!call(context, "begin_watch_write", flag(desired)).getBoolean("allowed")) return;
+        if (!call(context, "begin_watch_write", flag(desired)).getBoolean("allowed")) {
+            LinkageDiagnostics.mark("DND_PUSH_NOT_ALLOWED");
+            return;
+        }
         try {
             Object disturbMgr = type("nir").getMethod("b").invoke(null);
             type("nir").getMethod("a", type(DEVICE)).invoke(disturbMgr, device);
             call(context, "report_phone_dnd", flag(desired));
+            LinkageDiagnostics.mark("DND_PUSH_SENT");
             Log.i(TAG, "Sent native 800100041 watch DND sync, on=" + desired);
         } catch (Throwable error) {
             call(context, "end_watch_write", null);
+            LinkageDiagnostics.failure("DND_PUSH_FAILED", error);
             Log.w(TAG, "Failed sending native 800100041 watch DND sync", error);
             status("watch_error");
         }

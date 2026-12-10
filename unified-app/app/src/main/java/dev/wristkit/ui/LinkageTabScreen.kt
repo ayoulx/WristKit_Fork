@@ -571,6 +571,17 @@ private fun DndSyncSubTab(
         lastTime = SourceSettings.getLastDndSyncTime(context)
         lastState = SourceSettings.getLastDndSyncState(context)
         status = SourceSettings.getDndStatus(context)
+        // Provider 不可达时记录落在宿主侧文件里，Root 读回来展示。
+        if (lastTime <= 0L) {
+            scope.launch {
+                val record = ConfigStore.readDndRecord(context)
+                if (record != null && lastTime <= 0L) {
+                    lastDir = record.first
+                    lastTime = record.second
+                    lastState = record.third
+                }
+            }
+        }
     }
 
     val prefs = remember(context) { context.getSharedPreferences("sources", Context.MODE_PRIVATE) }

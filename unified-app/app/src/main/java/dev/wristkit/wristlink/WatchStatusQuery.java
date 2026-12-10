@@ -51,48 +51,32 @@ public final class WatchStatusQuery {
             main.post(() -> callback.accept(Result.UNREACHABLE));
             return;
         }
-        AtomicBoolean finished = new AtomicBoolean();
-        Runnable timeout = () -> {
-            if (finished.compareAndSet(false, true)) {
+        String id = UUID.randomUUID().toString();
+        Bundle args = new Bundle();
+        args.putString(EXTRA_REQUEST, id);
+        args.putLong(EXTRA_AT, System.currentTimeMillis());
+        args.putLong(EXTRA_ELAPSED, SystemClock.elapsedRealtime());
+        // 回包走 PendingIntent 令牌（PendingReply）：有序广播的 result 通道在
+        // 宿主可见性受限时回不来，实测 QUERY_READY 后永远没有应答。
+        PendingReply.query(context, "com.huawei.health", ACTION, args, TIMEOUT_MS, data -> {
+            if (data == null) {
                 LinkageDiagnostics.mark("WATCH_STATUS_QUERY_TIMEOUT");
                 callback.accept(Result.UNREACHABLE);
+                return;
             }
-        };
-        String id = UUID.randomUUID().toString();
-        Intent request = new Intent(ACTION)
-                .setPackage("com.huawei.health")
-                .putExtra(EXTRA_REQUEST, id)
-                .putExtra(EXTRA_AT, System.currentTimeMillis())
-                .putExtra(EXTRA_ELAPSED, SystemClock.elapsedRealtime());
-        main.postDelayed(timeout, TIMEOUT_MS);
-        try {
-            BroadcastReceiver receiver = new BroadcastReceiver() {
-                @Override public void onReceive(Context receiverContext, Intent response) {
-                    if (!finished.compareAndSet(false, true)) return;
-                    main.removeCallbacks(timeout);
-                    Bundle data = getResultExtras(false);
-                    if (data == null || !id.equals(data.getString(EXTRA_REQUEST))) {
-                        LinkageDiagnostics.mark("WATCH_STATUS_QUERY_BAD_RESULT");
-                        main.post(() -> callback.accept(Result.UNREACHABLE));
-                        return;
-                    }
-                    LinkageDiagnostics.mark("WATCH_STATUS_QUERY_OK");
-                    main.post(() -> callback.accept(new Result(
-                            data.getBoolean(RESULT_CONNECTED, false),
-                            data.getString(RESULT_NAME, ""),
-                            data.getInt(RESULT_BATTERY, -1),
-                            data.getBoolean(RESULT_CHARGING, false),
-                            data.getLong(RESULT_AT, 0L))));
-                }
-            };
-            // 不带 BroadcastOptions（shareIdentity 在部分 ROM 上会吞广播）；
-            // 宿主侧按「非系统 UID」校验发送方，响应不含敏感数据。
-            context.sendOrderedBroadcast(request, null, (String) null,
-                    receiver, main, 0, null, null);
-        } catch (RuntimeException failed) {
-            main.removeCallbacks(timeout);
-            main.post(timeout);
-        }
+            if (!id.equals(data.getString(EXTRA_REQUEST))) {
+                LinkageDiagnostics.mark("WATCH_STATUS_QUERY_BAD_RESULT");
+                callback.accept(Result.UNREACHABLE);
+                return;
+            }
+            LinkageDiagnostics.mark("WATCH_STATUS_QUERY_OK");
+            callback.accept(new Result(
+                    data.getBoolean(RESULT_CONNECTED, false),
+                    data.getString(RESULT_NAME, ""),
+                    data.getInt(RESULT_BATTERY, -1),
+                    data.getBoolean(RESULT_CHARGING, false),
+                    data.getLong(RESULT_AT, 0L)));
+        });
     }
 
     /** 查询成功后写入小组件 / 磁贴共享缓存。 */
