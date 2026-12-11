@@ -9,6 +9,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,12 +93,17 @@ internal fun MiuixBlueTabRow(
     modifier: Modifier = Modifier
 ) {
     // 自绘滚动胶囊行：miuix TabRow 的固定 minWidth+内边距在 7 个子页时把
-    // 标签挤成「…」。这里宽度自适应、放不下就横向滚动。
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
+    // 标签挤成「…」。LazyRow + 选中自动滚动，保证当前页永远可见。
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedIndex) {
+        listState.animateScrollToItem(selectedIndex)
+    }
+    LazyRow(
+        modifier = modifier,
+        state = listState,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        tabs.forEachIndexed { index, label ->
+        itemsIndexed(tabs) { index, label ->
             val selected = index == selectedIndex
             Box(
                 modifier = Modifier

@@ -35,7 +35,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal val glassBarHeight = 96.dp
 private const val ITEM_PADDING_DP = 20
-private val glassLabels = listOf("首页", "界面", "联动", "设置")
+private val glassLabels = listOf("首页", "净化", "联动", "设置")
 private val glassIcons = intArrayOf(
     R.drawable.wristtrim_nav_home, R.drawable.wristtrim_nav_trim,
     R.drawable.wristtrim_nav_watch, R.drawable.wristtrim_nav_settings
