@@ -71,6 +71,7 @@ public final class UnifiedModule extends XposedModule {
             startLinkExtras(param);
         }
         if (DetailTrimModule.HOST.equals(pkg) && param.isFirstPackage()) {
+            dev.wristkit.wristlive.RotationGuard.install(this, param.getClassLoader());
             dev.wristkit.purge.PurgeBridge.install(this, null, param.getClassLoader(), processName);
             if (DetailTrimModule.HOST.equals(processName)) startNativeEngine(param);
             if (!PHONE_SERVICE.equals(processName)) return;

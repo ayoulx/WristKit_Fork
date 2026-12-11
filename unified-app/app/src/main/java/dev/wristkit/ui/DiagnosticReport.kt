@@ -190,7 +190,7 @@ private fun formatReportWithSettings(
         it.code in setOf("CLOCK_CAPTURED", "CLOCK_RECEIVED", "CLOCK_CAPTURE_FAILED", "CLOCK_LINKAGE_BLOCKED")
     }
     val linksUsable = supported && linkageEnabled && state.rootAvailable
-    val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+    val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
     fun has(code: String) = processEvents.any { it.code == code }
     val liveName = "超级岛"
     val sourceScopeName = "通知管理"

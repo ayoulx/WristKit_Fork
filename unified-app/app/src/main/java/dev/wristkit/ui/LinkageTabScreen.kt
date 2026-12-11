@@ -156,8 +156,8 @@ internal fun LinkageBetaDialog(show: Boolean, onCancel: () -> Unit, onConfirm: (
         Text("手表联动 Beta", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "仅供尝鲜。需要已 Root 且框架可用的小米系（HyperOS）手机，" +
-                "并通过 LSPosed 启用模块。当前在 FIT 5 Pro 上验证。\n\n" +
+            text = "需要已 Root 且框架可用的小米系（HyperOS）手机，" +
+                "并通过 LSPosed 启用模块。\n\n" +
                 "• 需要开启华为运动健康的通知使用权。",
             style = MiuixTheme.textStyles.body2,
             modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
