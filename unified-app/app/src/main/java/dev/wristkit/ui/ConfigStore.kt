@@ -1274,6 +1274,21 @@ object ConfigStore {
         }
     }
 
+    /** 重启小米通知管理：让后台图标与通知拦截钩子加载最新版本（系统会自行重绑）。 */
+    suspend fun restartNotificationManagerWithDetail(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val out = runRoot(
+            "P=\$(pidof com.miui.notification 2>/dev/null); " +
+                "am force-stop com.miui.notification >/dev/null 2>&1; " +
+                "for i in 1 2 3 4 5 6 7 8 9 10; do if pidof com.miui.notification >/dev/null 2>&1; then break; fi; sleep 0.3; done; " +
+                "if [ -n \"\$P\" ]; then echo KILLED; else echo NOPID; fi"
+        )
+        when {
+            out == null -> false to "需要 Root 权限才能重启通知管理"
+            out.contains("KILLED") -> true to "已重启通知管理，后台图标同步会使用最新版本"
+            else -> true to "通知管理当前未在运行，系统会在需要时自动拉起"
+        }
+    }
+
     private fun runRootBytes(command: String): ByteArray? {
         cachedSuCommand?.let { prefix ->
             execBytesWithPrefix(prefix, command)?.let { return it }
