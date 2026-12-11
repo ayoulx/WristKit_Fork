@@ -12,6 +12,7 @@ import android.view.KeyEvent;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.List;
 
 import dev.wristkit.LinkageDiagnostics;
@@ -108,18 +109,32 @@ public final class SleepLinkBridge {
             return Class.forName(SLEEP_CALLBACK_CLASS, false, loader);
         } catch (ClassNotFoundException ignored) {
         }
-        // 宿主改混淆名时按特征找：btproxy 包下的 callback 接口（持有 (String,int) 形状的方法）。
-        for (String name : DexClassScanner.filter(
-                DexClassScanner.listClassNames(context), "btproxy", "callback")) {
+        // 退化路径 1：btproxy 包下按契约找；退化路径 2：全 dex 里名字带 sleep 的类。
+        // 无论成败都把计数拓印进日志——之前这里静默返回 null，诊断上只能看到
+        // 「不可用」，看不出扫到了什么。
+        List<String> all = DexClassScanner.listClassNames(context);
+        List<String> btproxy = DexClassScanner.filter(all, "btproxy");
+        List<String> sleepish = DexClassScanner.filter(all, "sleep");
+        LinkageDiagnostics.detail("SLEEP_SCAN", "all=" + all.size()
+                + " btproxy=" + btproxy.size() + " sleepish=" + sleepish.size());
+        List<String> pool = new ArrayList<>(btproxy);
+        for (String name : sleepish) {
+            if (!pool.contains(name)) pool.add(name);
+        }
+        int checked = 0;
+        for (String name : pool) {
+            if (++checked > 240) break;
             try {
                 Class<?> candidate = Class.forName(name, false, loader);
                 if (candidate.isInterface() && uniqueSleepActionMethod(candidate) != null) {
+                    LinkageDiagnostics.detail("SLEEP_CALLBACK_FOUND", name);
                     Log.i(TAG, "Sleep callback resolved by contract: " + name);
                     return candidate;
                 }
             } catch (Throwable ignored) {
             }
         }
+        LinkageDiagnostics.detail("SLEEP_SCAN_DONE", "checked=" + checked + " none matched");
         return null;
     }
 

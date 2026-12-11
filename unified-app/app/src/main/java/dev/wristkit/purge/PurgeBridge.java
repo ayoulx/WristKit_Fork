@@ -99,6 +99,16 @@ public final class PurgeBridge {
         void apply() throws Throwable;
     }
 
+    /** 类的方法面拓印（名字+参数数），锚点对不上时进日志。 */
+    private static String surface(Class<?> type) {
+        StringBuilder out = new StringBuilder();
+        for (Method method : type.getDeclaredMethods()) {
+            if (out.length() > 220) break;
+            out.append(method.getName()).append('(').append(method.getParameterCount()).append(") ");
+        }
+        return out.toString().trim();
+    }
+
     private static void attempt(XposedInterface framework, String code, Hooklet work) {
         try {
             work.apply();
@@ -110,13 +120,41 @@ public final class PurgeBridge {
 
     /** 监控组：DfxMonitorMgr + APMS（移植 HealthPurificationBridge.installMonitors）。 */
     private static void installMonitors(XposedInterface framework, ClassLoader loader, Context context) {
-        attempt(framework, "MONITORS", () -> {
+        // 分组抑制的方法按签名逐个尝试；签名对不上就降级为 SKIP + 拓印方法面，
+        // 不再整组报错（旧实现三个锚点全挂也只看到三条 NoSuchMethodException）。
+        attempt(framework, "MONITOR_B", () -> {
             Class<?> monitor = Class.forName("health.compact.a.HealthDfxMonitorMgr", false, loader);
-            Method allowed = monitor.getDeclaredMethod("b", boolean.class);
-            framework.hook(allowed).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            Method allowed = null;
+            for (Method candidate : monitor.getDeclaredMethods()) {
+                if (candidate.getName().equals("b") && candidate.getParameterCount() == 1
+                        && candidate.getParameterTypes()[0] == boolean.class) {
+                    allowed = candidate;
+                    break;
+                }
+            }
+            if (allowed == null) {
+                LinkageDiagnostics.detail("PURGE_SKIP_MONITOR_B", surface(monitor));
+                return;
+            }
+            Method target = allowed;
+            framework.hook(target).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> config(context).disableMonitors ? false : chain.proceed());
-            Method install = monitor.getDeclaredMethod("installMonitor", Context.class);
-            framework.hook(install).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+        });
+        attempt(framework, "MONITOR_INSTALL", () -> {
+            Class<?> monitor = Class.forName("health.compact.a.HealthDfxMonitorMgr", false, loader);
+            Method install = null;
+            for (Method candidate : monitor.getDeclaredMethods()) {
+                if (candidate.getName().equals("installMonitor")) {
+                    install = candidate;
+                    break;
+                }
+            }
+            if (install == null) {
+                LinkageDiagnostics.detail("PURGE_SKIP_MONITOR_INSTALL", surface(monitor));
+                return;
+            }
+            Method target = install;
+            framework.hook(target).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
                         if (config(context).disableMonitors) {
                             LinkageDiagnostics.mark("PURGE_MONITOR_BLOCKED");
@@ -169,15 +207,33 @@ public final class PurgeBridge {
                 "com.pushwoosh.firebase.FirebaseInitProvider",
                 "com.google.firebase.provider.FirebaseInitProvider")) {
             attempt(framework, "SDK_PROVIDER", () -> {
-                Class<?> provider = Class.forName(name, false, loader);
+                Class<?> provider;
+                try {
+                    provider = Class.forName(name, false, loader);
+                } catch (ClassNotFoundException notBundled) {
+                    LinkageDiagnostics.detail("PURGE_SKIP_SDK", "absent=" + name);
+                    return;
+                }
                 Method onCreate = provider.getDeclaredMethod("onCreate", boolean.class);
                 framework.hook(onCreate).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> config(context).trimStartupSdks ? false : chain.proceed());
             });
         }
         attempt(framework, "AUTO_UPDATE_SERVICE", () -> {
-            Class<?> update = Class.forName("com.huawei.hwversionmgr.utils.service.UpdateService", false, loader);
-            Method method = update.getDeclaredMethod("b", boolean.class);
+            Class<?> update;
+            try {
+                update = Class.forName("com.huawei.hwversionmgr.utils.service.UpdateService", false, loader);
+            } catch (ClassNotFoundException notBundled) {
+                LinkageDiagnostics.detail("PURGE_SKIP_SDK", "absent=UpdateService");
+                return;
+            }
+            Method method;
+            try {
+                method = update.getDeclaredMethod("b", boolean.class);
+            } catch (NoSuchMethodException signatureChanged) {
+                LinkageDiagnostics.detail("PURGE_SKIP_SDK", "surface=" + surface(update));
+                return;
+            }
             framework.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> config(context).trimStartupSdks ? false : chain.proceed());
         });
