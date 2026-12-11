@@ -154,7 +154,16 @@ internal fun formatDiagnosticReport(
             1 -> "开启"
             0 -> "关闭（方向锁定）"
             else -> "未知"
-        } + "\n"
+        } +
+            runCatching {
+                val file = java.io.File(java.io.File(context.noBackupFilesDir, "huawei_trim"), "rotate_restart.json")
+                if (!file.isFile) return@runCatching ""
+                val json = org.json.JSONObject(file.readText())
+                val before = json.optInt("before", -1)
+                val after = json.optInt("after", -1)
+                if (before < 0 || after < 0) "" else " 上次重启: " +
+                    (if (before == 1) "开" else "关") + "→" + (if (after == 1) "开" else "关")
+            }.getOrDefault("") + "\n"
     }
 }
 
