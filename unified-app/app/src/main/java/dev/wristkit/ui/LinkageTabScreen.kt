@@ -188,11 +188,11 @@ private fun AlarmLinkageSubTab(
     var calendarAlarm by remember { mutableStateOf(SourceSettings.isCalendarAlarmEnabled(context)) }
     LazyColumn(
         modifier = scrollModifier.fillMaxSize().overScrollVertical(),
-        contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + bottomPadding)
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
     ) {
-        item { SmallTitle(text = "闹钟同步", insideMargin = PaddingValues(start = 0.dp)) }
+        item { SmallTitle(text = "闹钟同步") }
         item {
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 SuperSwitch(
                     title = "系统闹钟同步至手表",
                     summary = "需要在 LSPosed 中勾选${PlatformProfile.clockDisplayName()}。修改后重启华为运动健康生效",

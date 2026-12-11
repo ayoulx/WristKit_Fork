@@ -650,7 +650,7 @@ fun AssistantApp(
                         refreshAll(false)
                     }
                 )
-                DetailsPage.LOGS -> LogsSubPage(
+                DetailsPage.LOGS -> LogsPage(
                     onExportFile = customExportLogHandler,
                     onBack = { showDetails = false }
                 )
