@@ -321,7 +321,29 @@ public final class DndSyncBridge extends XposedModule {
                 }
             }
         }
+        // 没找到发送入口：把两个通道对象的公开方法面拓印进日志——下一轮按
+        // 真实 API 形状定发送入口，不再盲猜。
+        if (disturbMgr != null) {
+            LinkageDiagnostics.detail("DND_API_" + disturbMgr.getClass().getSimpleName(),
+                    surfaceDump(disturbMgr));
+        }
+        Object broker = sampleBroker();
+        if (broker != null) {
+            LinkageDiagnostics.detail("DND_API_" + broker.getClass().getSimpleName(),
+                    surfaceDump(broker));
+        }
         return false;
+    }
+
+    /** 类的公开实例方法面（名字+参数个数），压缩成一行供日志拓印。 */
+    private static String surfaceDump(Object target) {
+        StringBuilder out = new StringBuilder();
+        for (Method method : target.getClass().getMethods()) {
+            if (method.getDeclaringClass() == Object.class) continue;
+            if (out.length() > 220) break;
+            out.append(method.getName()).append('(').append(method.getParameterCount()).append(") ");
+        }
+        return out.toString().trim();
     }
 
     /** watchHomeDndState 的镜像布局：magic|0x0504|event|0x06010207|0x0301|len=1|state|0x0808。 */
@@ -402,12 +424,28 @@ public final class DndSyncBridge extends XposedModule {
                 if (!matchesSendShape(params, sampleType)) continue;
                 try {
                     method.setAccessible(true);
-                    if (params.length == 2) {
-                        method.invoke(target, device, sample);
-                    } else {
-                        method.invoke(target, 0, device, sample);
+                    // 按参数类型逐位填充：Device→设备、样例型→样例、String→来源标识、数值→0。
+                    Object[] args = new Object[params.length];
+                    for (int i = 0; i < params.length; i++) {
+                        Class<?> p = params[i];
+                        if (p.isAssignableFrom(device.getClass()) || DEVICE.equals(p.getName())) {
+                            args[i] = device;
+                        } else if (p.isAssignableFrom(sampleType)) {
+                            args[i] = sample;
+                        } else if (p == String.class) {
+                            args[i] = "hw.device.disturb";
+                        } else if (p == int.class || p == Integer.class) {
+                            args[i] = 0;
+                        } else if (p == long.class || p == Long.class) {
+                            args[i] = 0L;
+                        } else {
+                            args[i] = null;
+                        }
                     }
+                    method.invoke(target, args);
                     Log.i(TAG, "Disturb sample sent via " + target.getClass().getName()
+                            + "#" + method.getName());
+                    LinkageDiagnostics.detail("DND_SEND_METHOD", target.getClass().getSimpleName()
                             + "#" + method.getName());
                     return true;
                 } catch (Throwable ignored) {
@@ -422,11 +460,18 @@ public final class DndSyncBridge extends XposedModule {
         try {
             Class<?> deviceType = type(DEVICE);
             Class<?> base = type("ero");
-            if (params.length == 2) {
-                return params[0].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[0])
-                        ? (params[1].isAssignableFrom(sampleType) || base.isAssignableFrom(params[1]))
-                        : false;
+            boolean devFirst = params.length >= 2
+                    && (params[0].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[0]))
+                    && (params[1].isAssignableFrom(sampleType) || base.isAssignableFrom(params[1]));
+            // (Device, 样例) / (Device, 样例, …)
+            if (devFirst) return true;
+            // (String, Device, 样例)：srcPkgName 打头的发送面。
+            if (params.length >= 3 && params[0] == String.class) {
+                boolean dev = params[1].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[1]);
+                boolean smp = params[2].isAssignableFrom(sampleType) || base.isAssignableFrom(params[2]);
+                if (dev && smp) return true;
             }
+            // (int/long, Device, 样例)
             if (params.length == 3 && (params[0] == int.class || params[0] == long.class)) {
                 boolean dev = params[1].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[1]);
                 boolean smp = params[2].isAssignableFrom(sampleType) || base.isAssignableFrom(params[2]);

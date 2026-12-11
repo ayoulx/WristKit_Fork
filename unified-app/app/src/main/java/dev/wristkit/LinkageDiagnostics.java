@@ -77,6 +77,16 @@ public final class LinkageDiagnostics {
         record(code, "");
     }
 
+    /**
+     * 详细日志：带上下文文本的事件（方法名、载荷形态、扫描计数等）。
+     * 与 mark 同文件同格式，诊断时间线里直接可见。文本会去掉换行并截断。
+     */
+    public static void detail(String code, String message) {
+        String text = message == null ? "" : message.replace('\n', ' ').replace('\r', ' ').trim();
+        if (text.length() > 240) text = text.substring(0, 240) + "…";
+        record(code, text.isEmpty() ? "" : " " + text);
+    }
+
     public static void failure(String code, Throwable error) {
         String detail = " error=" + error.getClass().getSimpleName();
         StackTraceElement[] stack = error.getStackTrace();
@@ -146,11 +156,46 @@ public final class LinkageDiagnostics {
         if (destination.length() + bytes.length > MAX_BYTES) {
             File previous = new File(destination.getPath() + ".prev");
             if ((previous.exists() && !previous.delete()) || !destination.renameTo(previous)) {
-                throw new IOException("Cannot rotate trace");
+                throw new IOException("Cannot create rotate trace");
             }
         }
         try (FileOutputStream output = new FileOutputStream(destination, true)) {
             output.write(bytes);
+        }
+        // 总日志预算：本目录全部轨迹合计超过 5MB 就清最旧的（.prev 先清，再截断最大的现行文件）。
+        if (++sweepCounter >= 24) {
+            sweepCounter = 0;
+            sweepDirectory(directory);
+        }
+    }
+
+    private static int sweepCounter;
+
+    private static void sweepDirectory(File directory) {
+        final long budget = 5L * 1024 * 1024;
+        File[] logs = directory.listFiles(f -> f.isFile()
+                && (f.getName().endsWith(".log") || f.getName().endsWith(".prev")));
+        if (logs == null || logs.length == 0) return;
+        long total = 0;
+        for (File log : logs) total += log.length();
+        if (total <= budget) return;
+        // 先清 .prev（最旧的轮转副本），不够再截断最大的现行文件。
+        for (File log : logs) {
+            if (total <= budget) return;
+            if (log.getName().endsWith(".prev")) {
+                total -= log.length();
+                log.delete();
+            }
+        }
+        File largest = null;
+        for (File log : logs) {
+            if (log.exists() && (largest == null || log.length() > largest.length())) largest = log;
+        }
+        if (largest != null) {
+            try (FileOutputStream output = new FileOutputStream(largest, false)) {
+                output.write("LOG_SWEEP budget=5MB pid-marker\n".getBytes(StandardCharsets.UTF_8));
+            } catch (IOException ignored) {
+            }
         }
     }
 }

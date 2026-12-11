@@ -135,6 +135,8 @@ public final class SleepLinkBridge {
         // 公开实例方法」。管理类可能被混淆成无意义名字，所以只按包过滤不按类名。
         List<String> candidates = DexClassScanner.filter(
                 DexClassScanner.listClassNames(context), "btproxy");
+        LinkageDiagnostics.detail("SLEEP_SCAN", "btproxy candidates=" + candidates.size()
+                + " sample=" + String.join(",", candidates.subList(0, Math.min(6, candidates.size()))));
         for (String name : candidates) {
             try {
                 Class<?> candidate = Class.forName(name, false, loader);
