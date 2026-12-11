@@ -441,18 +441,21 @@ internal fun CenteredMiuixDialogHost(
     }
     if (!visible) return
 
-    BackHandler(enabled = show) {
-        latestDismiss()
-    }
-
     val fraction = progress.value.coerceIn(0f, 1f)
     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val dialogSurface = if (isDark) Color(0xFF242426) else Color.White
 
+    // 独立 Dialog 窗口：遮罩覆盖整个屏幕（含顶栏和底栏），不再只盖内容区。
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { latestDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.38f * fraction))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -490,6 +493,7 @@ internal fun CenteredMiuixDialogHost(
                 content = content
             )
         }
+    }
     }
 }
 

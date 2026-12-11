@@ -894,23 +894,6 @@ private fun HomeTabScreen(
             }
         }
 
-        if (onOpenLinkage != null) {
-            item(key = "linkage_title") {
-                SmallTitle(
-                    text = "手表联动",
-                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
-            item(key = "linkage_card") {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    SuperArrow(
-                        title = "手表联动设置",
-                        summary = "在联动页打开总开关后使用",
-                        onClick = onOpenLinkage
-                    )
-                }
-            }
-        }
     }
 }
 
