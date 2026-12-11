@@ -30,125 +30,54 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/**
- * Translates Xiaomi HyperOS Super Island / Focus Notifications (miui.focus.param),
- * Android Promoted Ongoing notifications, and optional Media/Call live activities
- * into Huawei Watch FIT 5 native Live Window packets.
- */
 final class XiaomiLiveRelay {
     private static final String TAG = "FitWristLive";
     private static final int MAX_ACTIVE = 16;
 
     private static final Pattern INLINE_FORMAT = Pattern.compile(
             "(?i)</?(?:font|span|strong|b|em|i|u|br)(?=\\s|/?>)[^>]*>");
-    /**
-     * 流体云 serviceId 的形状：9 位纯数字（实测 268451854 计时器、268452006 媒体）。
-     *
-     * <p>用它区分「ColorOS 把 serviceId 写进 tag」和普通业务 tag，避免把 {@code order-42}
-     * 这种字符串 tag 误当成流体云卡片。
-     */
     private static final Pattern NUMERIC_SERVICE_ID = Pattern.compile("\\d{6,}");
-    /** 剩余不足这个时间就不再报结束时刻，改说「即将结束」。 */
     private static final long ENDING_SOON_MS = 60_000L;
     private static final long MAX_TIMER_MS = 7L * 24 * 60 * 60 * 1000;
-    /**
-     * 流体云通知被系统撤下后，卡片继续保留的宽限期。
-     *
-     * <p>ColorOS 用 {@code FluidCardReplaceNotificationHelper} 把通知替换成系统卡片，
-     * 通知本体随即从通知栏消失。若按通知生命周期收尾，卡片只活几十毫秒。
-     */
     private static final long FLUID_GRACE_MS = 15_000L;
-    /**
-     * 渲染文本在 serviceId 索引里找不到卡片时，等待多久改挂到「空壳卡」上。
-     *
-     * <p>正常情况下 A 探针的文本会早于通知 400ms 到达，随后通知建卡即被消费，
-     * 这里不会触发。只有当 ColorOS 抽走 {@code op_fluid_serviceId}、通知只能按自身
-     * key 建出「XX正在运行」空壳卡时才会走到回退，给 4 秒足够下一帧通知重新带上标记。
-     */
     private static final long SHELL_FALLBACK_MS = 4_000L;
 
-    /**
-    /** 渲染卡的 key 前缀，用来和通知建立的卡片区分开。 */
     private static final String RENDER_PREFIX = "render:";
 
-    /**
-     * 无通知载体的渲染卡挂靠的包名。
-     *
-     * <p>实测 ColorOS 16：{@code serviceId 536878631 → com.coloros.sceneservice}，
-     * 京东的配送卡片由「场景服务」生成并投给流体云，京东自身不发通知。所以卡片内容
-     * 是京东的，但载体只能是代发方——换别的包名宿主无法解析应用信息。
-     * 若将来发现同一 serviceId 由别的系统服务代发，再按 serviceId 分段映射。
-     */
     private static final String RENDER_SOURCE = "com.coloros.sceneservice";
 
     private final Handler timerUpdates = new Handler(Looper.getMainLooper());
     private final Object handler;
     private final Method forward;
     private final Map<String, ActiveEntry> active = new LinkedHashMap<>();
-    /** ColorOS 流体云 serviceId → 活动卡片 key，用来把 Seedling 内容接到通知建立的那张卡上。 */
     private final Map<String, String> fluidKeys = new LinkedHashMap<>();
-    /** Seedling 数据早于通知到达时的暂存（key 为 serviceId/cardId）。 */
     private final Map<String, JSONObject> pendingFluid = new LinkedHashMap<>();
-    /** 最近一张流体云卡片。渲染层探针拿不到 serviceId，靠它把文本贴到正确的卡上。 */
     private ActiveEntry lastFluidEntry;
-    /** 渲染文本早于通知到达时的暂存。 */
     private String pendingViewText;
-    /** 探针补采的进度条百分比（-1 = 无进度条），与 {@link #pendingViewBySid} 同生命周期。 */
     private final Map<String, Integer> pendingViewProgress = new LinkedHashMap<>();
     private int pendingViewProgressValue = -1;
-    /** 按 serviceId 暂存的渲染文本（该卡片尚未有对应通知）。 */
     private final Map<String, String> pendingViewBySid = new LinkedHashMap<>();
-    /** 每个 serviceId 首次进入暂存的时刻，用于超时后改挂到最近的流体卡。 */
     private final Map<String, Long> pendingViewAt = new LinkedHashMap<>();
-    /** 「暂存中」日志的限流时刻，避免没有通知载体的卡片每秒刷一条。 */
     private final Map<String, Long> pendingViewLogAt = new LinkedHashMap<>();
-    /** 无通知载体的渲染卡：serviceId → 卡片 key。 */
     private final Map<String, String> renderKeys = new LinkedHashMap<>();
-    /** 渲染卡收起后的收尾任务（期间若有新文本则取消）。 */
     private final Map<String, Runnable> renderFinishes = new LinkedHashMap<>();
-    /** 宿主 Context，用来给渲染卡解析来源应用的 uid。 */
     private Context hostContext;
-    /**
-     * 每个标题最近一次变化的时间。
-     *
-     * <p>ColorOS 时钟的所有计时器共用同一个 {@code op_fluid_serviceId}，多张卡片会被
-     * 合并成同一张表卡片。两个倒计时同时存在时文本会互相覆盖，这里用“谁还在跳”
-     * 判定归属：正在倒计时的卡片优先，静止的卡片不抢。
-     */
     private final Map<String, Long> viewActivity = new LinkedHashMap<>();
 
-    /**
-     * 界面广播推来的最新配置。
-     *
-     * <p>ColorOS 上宿主受包可见性限制拿不到配置 Provider，广播是唯一可靠的下发路径。
-     * 静态保存，跨 {@link XiaomiLiveRelay} 实例共享（重放/重连后仍然有效）。
-     */
     private static volatile Bundle pushed;
 
-    /** 接收界面侧广播的配置，转成宿主的可读形式。 */
     static void applyPushed(Bundle config) {
         if (config == null) return;
         pushed = new Bundle(config);
-        // upk 官方卡包档案（运行时扫描产物）：随配置推送热加载进内存映射表。
         String profiles = config.getString("profiles");
         if (profiles != null && !profiles.isEmpty()) applyDynamicProfiles(profiles);
-        // 推送即落盘：界面广播是最可靠、往往是 ColorOS 上唯一可达的配置通道，
-        // 却原来不进离线缓存——宿主进程一重启 pushed 丢失，若此刻模块进程
-        // 又被冻结（Provider 不可达），名单查询只能回退旧缓存，新勾选的应用
-        // 全部被拦（淘宝闪购 me.ele 实测漏推）。现在每次推送同步刷新全量缓存。
         Context host = currentAppContext();
         if (host != null) cacheSettings(host, "push", config);
     }
 
-    /**
-     * 动态卡包档案（serviceId → {title|body|progress 候选序}），来自 WristKit 侧
-     * root 扫描 ums 官方 upk 模板的槽位绑定。查询优先级最高：模板是官方钦定的
-     * 字段语义，且随模板版本更新自动重扫，不需要随版本写死。
-     */
     private static final java.util.Map<String, String[]> DYNAMIC_PROFILES =
             new java.util.HashMap<>();
 
-    /** 解析档案 JSON 并替换内存表；格式非法时保留旧表。 */
     static void applyDynamicProfiles(String json) {
         if (json == null || json.isEmpty()) return;
         try {
@@ -175,35 +104,20 @@ final class XiaomiLiveRelay {
     }
 
     private static final class ActiveEntry {
-        /** 卡片的归属标识，通常等于通知 key；ColorOS 流体云按 op_fluid_serviceId 聚合。 */
         final String key;
         final String event;
         StatusBarNotification source;
         String lastSignature;
         long lastSentAt;
         Runnable timerUpdate;
-        /** 通知本体被撤下后的收尾任务（宽限期内可被取消）。 */
         Runnable pendingFinish;
-        /** ColorOS 流体云经 Seedling 通道补全的标题／正文／截止时间。 */
         String fluidTitle;
         String fluidBody;
         long fluidEndAt;
-        /** 卡片自带的进度（0..100），-1 表示这张卡没有进度语义。 */
         int fluidProgress = -1;
-        /** 渲染层最近一次读到的计时读数（毫秒）。 */
         long lastClockMs;
-        /** 读数在增加（秒表）而不是减少（倒计时）。 */
         boolean countingUp;
-        /** 正计时起点，{@link System#currentTimeMillis()} 基准。 */
         long countStart;
-        /**
-         * 这张卡片带「会走的读数」（计时器、秒表）。
-         *
-         * <p>只有这类卡片需要端侧按秒重推：ColorOS 让 ULE 引擎本地插值，
-         * 全程不下发数据，而华为手表拿到的是静态文本、不会自己跳。
-         * 订单、配送、航班这类事件驱动的卡片不置位，遵循平台语义只在内容变化时更新，
-         * 与 ColorOS 的下发节奏保持一致，也避免无意义的频繁推送。
-         */
         boolean ticker;
 
         ActiveEntry(String key, String event, StatusBarNotification source, String signature, long sentAt) {
@@ -238,9 +152,6 @@ final class XiaomiLiveRelay {
                 && (originalNotice.flags & Notification.FLAG_PROMOTED_ONGOING) != 0;
         boolean media = original.containsKey(Notification.EXTRA_MEDIA_SESSION);
         boolean call = Notification.CATEGORY_CALL.equals(originalNotice.category);
-        // 响铃闹钟走闹钟联动专用通道（带「稍后提醒/关闭」动作）。实况窗再推一张
-        // 纯文本卡只会多出一张无动作的废卡，还把正牌闹钟卡挤掉——HyperWatchLink
-        // 同样把 deskclock 整包排除。时钟的计时器/秒表岛不在拦截范围。
         if (PlatformProfile.isSystemClockPackage(source) && !media
                 && isAlarmLike(originalNotice, original)) {
             LinkageDiagnostics.mark("LIVE_ALARM_SKIPPED");
@@ -255,9 +166,6 @@ final class XiaomiLiveRelay {
         }
 
         boolean isFocus = focusLike;
-        // 场景代发卡（京东/美团/饿了么）的通知载体是 sceneservice 的壳子，但勾选开关
-        // 挂在真实业务应用名下。门控必须用真实来源包名判——否则用户关掉京东的开关
-        // 也拦不住京东卡（壳子通知的 source 是 com.coloros.sceneservice）。
         String gatePkg = source;
         if (RENDER_SOURCE.equals(source)) {
             String gateSid = fluidServiceId(notification);
@@ -291,8 +199,6 @@ final class XiaomiLiveRelay {
         if (settings.getBoolean("probe", false)) {
             Log.i(TAG, "probe reachable src=" + gatePkg + " live=" + settings.getBoolean("liveEnabled", false));
         }
-        // enabled 已是生效态（全部应用模式下显式关闭=屏蔽，见 perSource），
-        // 不再需要 || syncAllFocus 兜底。
         boolean pkgEnabled = settings.getBoolean("enabled", false);
         boolean syncAllFocus = settings.getBoolean("syncAllFocus", false);
         boolean syncMedia = settings.getBoolean("syncMedia", false);
@@ -326,8 +232,6 @@ final class XiaomiLiveRelay {
         }
 
         ParsedContent parsed = extractContent(host, source, original, model);
-        // 媒体卡：优先用 MediaSession 的元数据/播放进度——通知文本常把专辑当标题
-        // （实测网易云把「专辑 — 歌手」放 contentText），手表上标题/进度全错。
         android.media.session.MediaController mediaController = null;
         if (media) {
             try {
@@ -338,9 +242,6 @@ final class XiaomiLiveRelay {
             } catch (RuntimeException ignored) {
             }
         }
-        // ColorOS 的流体云通知只是「索引」：正文被抽走，甚至前置服务壳子也可能不在，
-        // 只剩一条 tag 里带 serviceId 的空通知。这类通知必须照样建卡——它是渲染层文本
-        // 唯一的落点，跳过就等于把内容永久挡在门外。普通通知仍然按空内容丢弃。
         String earlyFluidId = fluidServiceId(notification);
         boolean fluidSource = earlyFluidId != null || taggedServiceId(notification) != null;
         if (parsed.body.isEmpty() && parsed.title.isEmpty() && !fluidSource) {
@@ -370,18 +271,11 @@ final class XiaomiLiveRelay {
         }
 
         String key = cardKey(notification);
-        // ColorOS 的流体云通知只是索引，Seedling 通道可能已经先把内容送到了。
         String fluidId = earlyFluidId;
-        // ColorOS 会把 op_fluid_serviceId 从 extras 里抽走，只剩通知 tag 带着
-        // serviceId。这个 tag 值一样是卡片身份，也要用来建映射。
         if (fluidId == null) fluidId = taggedServiceId(notification);
         if (fluidId != null) {
             fluidKeys.put(fluidId, key);
-            // 通知带 serviceId 时包名就是真实来源，顺手记下映射，
-            // 供之后的渲染卡（无通知载体）解析来源包名。
             learnRenderSource(fluidId, source);
-            // 文本先到、通知后到的正常场景：渲染卡已被文本广播建出来了，
-            // 这条通知才是真正的载体，把渲染卡收编掉，避免手表上出现两张卡。
             String renderKey = renderKeys.remove(fluidId);
             if (renderKey != null) {
                 ActiveEntry renderEntry = active.remove(renderKey);
@@ -400,10 +294,6 @@ final class XiaomiLiveRelay {
             capsuleBody = fluidText.body;
             progress = fluidText.progress;
         }
-        // ColorOS 的时钟等应用会长期挂一条「"时钟"正在运行」的前台服务提示，它同样带着
-        // op_fluid_serviceId，但没有任何实况内容——真正的正文在流体云卡片里，通知里查不到。
-        // 这里换掉空壳文案：探针的渲染文本若已经先到，就直接拿它当第一帧，避免手表上
-        // 先闪一句「正在运行」再被纠正；还没到就用应用名占位，紧接着由探针补全。
         if (isShellTitle(title) || isShellTitle(capsuleTitle)) {
             String staged = fluidId == null ? null : pendingViewBySid.get(fluidId);
             String[] parts = staged == null ? null : splitViewText(staged);
@@ -416,7 +306,6 @@ final class XiaomiLiveRelay {
                 }
                 Log.i(TAG, "shell replaced by rendered text title=" + parts[0] + " clock=" + parts[1]);
             } else {
-                // 包可见性受限时 appLabel 会退回包名，那种标题比空壳还难看，用通用词兜底。
                 String label = appLabel(host, source);
                 if (label.isEmpty() || label.contains(".")) label = "实况";
                 title = label;
@@ -431,7 +320,6 @@ final class XiaomiLiveRelay {
         long now = SystemClock.elapsedRealtime();
         ActiveEntry entry = active.get(key);
         if (entry == null) {
-            // FIT 5 Pro can display this text card but ignores the translated TIMER card.
             String mapped = fluidText == null ? null : eventForEntity(fluidText.entity);
             String event = mapped != null ? mapped
                     : remaining > 0 ? "DELIVERY"
@@ -439,7 +327,6 @@ final class XiaomiLiveRelay {
             evictIfFull();
             send(notification, event, title, body, capsuleTitle, capsuleBody, progress, 0);
             entry = new ActiveEntry(key, event, notification, signature, now);
-            // 通知自带 timerWhen：说明这是一张会走的计时卡。
             if (remaining > 0) entry.ticker = true;
             if (fluidText != null) {
                 entry.fluidTitle = fluidText.title;
@@ -465,7 +352,6 @@ final class XiaomiLiveRelay {
         } else {
             if (fluid) lastFluidEntry = entry;
             if (entry.fluidTitle != null) {
-                // 流体云的真实内容优先于通知壳子文案（"时钟正在运行"）。
                 title = entry.fluidTitle;
                 body = entry.fluidBody;
                 capsuleTitle = entry.fluidTitle;
@@ -477,8 +363,6 @@ final class XiaomiLiveRelay {
                 entry.source = notification.clone();
             }
             cancelPendingFinish(entry);
-            // 签名相同就是同一句话，不再靠时间窗口放行——重复推同一句既不会让手表
-            // 变准，又会占华为端的推送额度。
             if (signature.equals(entry.lastSignature)) {
                 cancelTimerUpdate(entry);
                 scheduleTicker(host, entry, remaining);
@@ -493,15 +377,6 @@ final class XiaomiLiveRelay {
         return true;
     }
 
-    /**
-     * 决定这张卡片要不要继续定时唤醒。
-     *
-     * <p>只有带截止时间的卡片需要，而且只为两个语义节点醒来：进入最后一分钟、归零。
-     * 其余卡片完全事件驱动，与 ColorOS 自己的下发节奏一致，不做周期性重推。
-     *
-     * <p>以前这里对读数类按秒/5 秒插值重推，是因为卡片显示的是会走的 mm:ss；
-     * 现在正文改成固定时刻（见 {@link #timerSemanticText}），重推同一句话没有意义。
-     */
     private void scheduleTicker(Context host, ActiveEntry entry, long remaining) {
         if (remaining > 0) {
             entry.ticker = true;
@@ -511,10 +386,8 @@ final class XiaomiLiveRelay {
         if (entry.ticker) scheduleFluidRefresh(entry);
     }
 
-    /** 渲染文本里的时间片段，例如 {@code 01:26}、{@code 1:02:33}。 */
     private static final Pattern CLOCK = Pattern.compile("^\\d{1,2}:\\d{2}(:\\d{2})?$");
 
-    /** 按通知包名找卡片；找不到时，只有唯一一张流体云卡才敢兜底。 */
     private ActiveEntry findByPackage(String pkg) {
         if (pkg != null && !pkg.isEmpty()) {
             for (ActiveEntry entry : active.values()) {
@@ -528,14 +401,6 @@ final class XiaomiLiveRelay {
         return null;
     }
 
-    /**
-     * 应用渲染探针送来的卡片文本。
-     *
-     * <p>流体云的真实内容（倒计时、真实标题）只存在于 ULE 引擎渲染出的 View 里，
-     * 载荷本身是加密的。SystemUI 侧探针把 TextView 文本用 {@code |} 拼成一行送过来，
-     * 形如 {@code 01:26|Start Timer Test|}。这里分离时间与标题，换算成截止时间，
-     * 之后复用 {@link #scheduleFluidRefresh} 做秒级刷新。
-     */
     private void applyViewText(String raw, String serviceId, int progress) {
         ensureRenderMapRestored();
         String[] parts = splitViewText(raw);
@@ -552,8 +417,6 @@ final class XiaomiLiveRelay {
             if (key == null) key = renderKeys.get(serviceId);
             if (key != null) entry = active.get(key);
             if (entry == null || active.get(entry.key) != entry) {
-                // 这张卡片没有对应的通知（ColorOS 会把多个场景合并进一条通知，
-                // 但 Seedling 层仍各自建卡）。挂到别的卡上会污染文字，先存着等通知。
                 long nowHeld = SystemClock.elapsedRealtime();
                 Long heldSince = pendingViewAt.get(serviceId);
                 if (heldSince == null) {
@@ -566,14 +429,7 @@ final class XiaomiLiveRelay {
                     pendingViewAt.clear();
                     pendingViewLogAt.clear();
                 }
-                // ColorOS 在流体云接管后会从通知里抽走 op_fluid_serviceId，那条通知
-                // 只能按自身 key 建卡，标题是「XX正在运行」的空壳，在 serviceId 索引里
-                // 永远找不到。一直等下去文本会被彻底丢掉，所以超时后改挂到最近一张
-                // 仍是空壳的流体卡上，用真实内容把它纠正过来。
                 ActiveEntry fallback = lastFluidEntry;
-                // 只挂给「还没有任何内容」的卡。标题已经被填成应用名占位或真实内容的卡
-                // 不再接受外来文本，否则没有通知载体的媒体卡片（serviceId 268452006）
-                // 会把抖音标题贴到正在倒计时的时钟卡上。
                 boolean adoptable = fallback != null
                         && active.get(fallback.key) == fallback
                         && (fallback.fluidTitle == null || fallback.fluidTitle.isEmpty());
@@ -584,12 +440,8 @@ final class XiaomiLiveRelay {
                     pendingViewAt.remove(serviceId);
                     entry = fallback;
                 } else if (!adoptable) {
-                    // 没有壳子卡可以接管，也没有通知载体——直接建渲染卡。
-                    // 不等定时器：「文本变了才广播」，这一次广播就是触发点。
                     boolean mediaCard = looksLikeMedia(raw);
                     if (mediaCard && !mediaLiveAllowed(serviceId)) {
-                        // 媒体卡（标题|作者|当前|总长）走 media.seedling.client，没有通知。
-                        // 用户在「媒体播放实况」里勾选后才转发；未勾选时保持跳过。
                         Long lastLog = pendingViewLogAt.get(serviceId);
                         if (lastLog == null || nowHeld - lastLog >= 60_000L) {
                             pendingViewLogAt.put(serviceId, nowHeld);
@@ -597,8 +449,6 @@ final class XiaomiLiveRelay {
                         }
                         return;
                     }
-                    // 非媒体卡按应用名单门控（跳转服务卡的屏蔽开关就在这里生效）。
-                    // 媒体卡不走名单——它没有业务应用包名，由上面的 mediaLiveAllowed 专管。
                     if (!mediaCard && !renderAllowed(serviceId)) {
                         Long lastLog = pendingViewLogAt.get(serviceId);
                         if (lastLog == null || nowHeld - lastLog >= 60_000L) {
@@ -613,7 +463,6 @@ final class XiaomiLiveRelay {
                     pendingViewBySid.remove(serviceId);
                     pendingViewAt.remove(serviceId);
                 } else {
-                    // 壳子卡可以接管但回退窗口还没到——等下一条 view 事件再判定。
                     Long lastLog = pendingViewLogAt.get(serviceId);
                     if (lastLog == null || nowHeld - lastLog >= 30_000L) {
                         pendingViewLogAt.put(serviceId, nowHeld);
@@ -641,22 +490,16 @@ final class XiaomiLiveRelay {
             return;
         }
         long clockMs = clock.isEmpty() ? 0L : clockMillis(clock);
-        // 壳子标题不能当标题沿用，否则会把「XX正在运行」留在表上。
         String resolved = title.isEmpty()
                 ? (isShellTitle(entry.fluidTitle) ? "" : entry.fluidTitle) : title;
         if (resolved.isEmpty()) {
-            // 既没有标题也没有读数才丢弃；只有读数（秒表首帧、纯倒计时卡）时
-            // 给一个通用标题，别因为拆不出标题把整条数据丢了。
             if (clockMs == 0L) return;
             resolved = "计时";
         }
         long now = SystemClock.elapsedRealtime();
         String current = entry.fluidTitle == null ? "" : entry.fluidTitle;
-        // 空壳标题（「"时钟"正在运行」）不算有效内容，必须允许被真实文本随时覆盖，
-        // 否则 6 秒的互斥保护会把纠正动作挡在门外，表上就一直停在壳子文案。
         if (!current.isEmpty() && !current.equals(resolved) && !isShellTitle(current)) {
             Long currentAt = viewActivity.get(current);
-            // 正在倒计时的卡片优先，避免两张计时器卡片互相覆盖文字。
             if (currentAt != null && now - currentAt < 6_000L) {
                 viewActivity.put(resolved, now);
                 return;
@@ -670,33 +513,25 @@ final class XiaomiLiveRelay {
         entry.fluidTitle = resolved;
         entry.fluidBody = "";
         if (clockMs > 0) {
-            // 渲染层读到了 mm:ss，说明这是一张会走的计时卡，需要端侧补节奏。
             entry.ticker = true;
             if (entry.lastClockMs > 0 && clockMs + 500 < entry.lastClockMs) {
-                // 读数在减少：倒计时，可用端侧插值平滑。
                 entry.countingUp = false;
                 entry.fluidEndAt = System.currentTimeMillis() + clockMs;
             } else if (entry.lastClockMs > 0 && clockMs > entry.lastClockMs + 500) {
-                // 读数在增加：秒表正计时。
                 entry.countingUp = true;
                 entry.countStart = System.currentTimeMillis() - clockMs;
                 entry.fluidEndAt = 0L;
             } else if (entry.lastClockMs == 0) {
-                // 首帧不知道方向，先原样显示，等下一帧判定；避免把暂停的秒表当倒计时。
                 entry.countingUp = false;
                 entry.fluidEndAt = 0L;
             }
             entry.lastClockMs = clockMs;
         }
-        // 读数本身不是语义。卡片显示的是固定时刻（「预计 14:32 结束」），
-        // 所以读数每跳一秒都算不出新正文——用签名比对兜住，而不是靠时间闸门硬压。
         String body = clockMs == 0 ? "" : timerSemanticText(entry);
-        // 写回 entry：通知通路的 post() 复用同一份正文，两条链路不会各说一套。
         entry.fluidBody = body;
         String signature = new org.json.JSONArray()
                 .put(resolved).put(body).put(resolved).put(body).put(progress).toString();
         if (signature.equals(entry.lastSignature)) {
-            // 内容一字未变：探针这次只是看到秒数又走了几格，不推。
             return;
         }
         try {
@@ -714,17 +549,6 @@ final class XiaomiLiveRelay {
                 + (entry.countingUp ? " up" : " down"));
     }
 
-    /**
-     * 为「有渲染文本、却没有通知载体」的卡片自建一张实体卡。
-     *
-     * <p>ColorOS 的场景服务（京东配送、快递、外卖这类）由系统代发生成流体云卡片，
-     * 应用侧不发通知，通知列表里查不到任何记录。这类卡片在渲染层有完整文案，
-     * 但 relay 的建卡依据一直是通知，于是文本只能一直卡在 held。
-     *
-     * <p>这里用一个合成的 {@link StatusBarNotification} 当载体：包名叫代发方
-     * （{@link #RENDER_SOURCE}），tag 就是 serviceId，保证同一张卡反复更新时命中同一条。
-     * 手表上会显示代发方的应用名，内容则完全是卡片上的真实文案。
-     */
     private ActiveEntry adoptRenderCard(String serviceId) {
         String existingKey = renderKeys.get(serviceId);
         if (existingKey != null) {
@@ -738,7 +562,6 @@ final class XiaomiLiveRelay {
             return null;
         }
         if (active.size() >= MAX_ACTIVE) {
-            // 和通知通路一样有上限，超了先收掉最早那张。
             String oldest = active.keySet().iterator().next();
             ActiveEntry victim = active.remove(oldest);
             if (victim != null && victim.source != null) {
@@ -747,9 +570,6 @@ final class XiaomiLiveRelay {
             }
         }
         String key = RENDER_PREFIX + serviceId;
-        // event 必须是华为 Live View Kit 合法枚举（TAXI/DELIVERY/FLIGHT/...）。
-        // 用枚举外的值（如 "LIVE"）手表会直接丢弃，表现为"已下发但什么都不显示"。
-        // forcedEvents（测试直通）优先于 classify()。
         String forced = forcedEvents.get(serviceId);
         String staged = pendingViewBySid.get(serviceId);
         String event = forced != null ? forced
@@ -759,50 +579,30 @@ final class XiaomiLiveRelay {
         ActiveEntry created = new ActiveEntry(key, event, carrier, "", 0L);
         active.put(key, created);
         renderKeys.put(serviceId, key);
-        // 刻意不写成 lastFluidEntry：那张卡是「最近一张真实流体卡」的兜底落点，
-        // 渲染卡没有通知、也不该接别人的文本。
         Log.i(TAG, "render card created sid=" + serviceId + " source=" + renderSource(serviceId));
         return created;
     }
 
-    /**
-     * 渲染卡挂哪个包名。
-     *
-     * <p>ColorOS 的实时活动模型里有两个包名：{@code pkg} 是数据来源
-     * （实测京东 {@code com.jingdong.app.mall}），{@code hostPkgName} 是代发方
-     * （{@code com.coloros.sceneservice}）。华为侧按包名找应用，代发方在手表上
-     * 没有实体应用，用它当载体大概率发不出去，所以这里优先用来源包名。
-     *
-     * <p>映射来源有三级：①通知通路学到的 serviceId→包名（流体云通知携带
-     * {@code op_fluid_serviceId} 时顺手记下）；②DSL 探针带来的 packageName；
-     * ③兜底用 {@link #RENDER_SOURCE}。京东等场景服务卡没有通知，走 ③ 或 ①。
-     */
     private static String renderSource(String serviceId) {
         String learned = renderSourceMap.get(serviceId);
         if (learned != null) return learned;
         return RENDER_SOURCE;
     }
 
-    /** 学到的 sid↔pkg 配对已持久化，宿主重启后从这里回放进内存表（实例入口）。 */
     private void ensureRenderMapRestored() {
         if (renderMapRestored) return;
         Context context = hostContext != null ? hostContext : currentAppContext();
         if (context != null) restoreRenderMap(context);
     }
 
-    /** serviceId → 真实来源包名。通知通路和 DSL 探针都会往这里写。 */
     private static final java.util.Map<String, String> renderSourceMap = new LinkedHashMap<>();
-    /** serviceId → 强制 event（测试直通，见 applySeedling 的 liveEvent 字段）。 */
     private static final java.util.Map<String, String> forcedEvents = new LinkedHashMap<>();
-    /** markObserved 幂等账本：每包进程生命周期内只做一次完整入册尝试。 */
     private static final java.util.Set<String> observedOnce =
             java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     static {
-        // 已知映射种子（来自 LiveAlertModel 日志实证）。其余的运行时学习。
         renderSourceMap.put("536878631", "com.jingdong.app.mall");
     }
 
-    /** sid↔pkg 配对已从宿主 prefs 回放过（进程生命周期一次）。 */
     private static volatile boolean renderMapRestored;
 
     private void learnRenderSource(String serviceId, String pkg) {
@@ -812,9 +612,6 @@ final class XiaomiLiveRelay {
             if (pkg.equals(renderSourceMap.get(serviceId))) return;
             renderSourceMap.put(serviceId, pkg);
         }
-        // 配对持久化：serviceId 是官方卡身份、pkg 是数据归属，两者结合既是
-        // 门控与档案查询的依据，也是「应用名单 × 官方模板」徽标的配对来源。
-        // 内存表宿主一重启就丢，落盘后随 prefs 回放。
         try {
             Context context = hostContext != null ? hostContext : currentAppContext();
             if (context == null) return;
@@ -823,7 +620,6 @@ final class XiaomiLiveRelay {
             StringBuilder csv = new StringBuilder(prefs.getString("renderMap", ""));
             if (csv.length() > 0) csv.append(',');
             csv.append(serviceId).append(':').append(pkg);
-            // 上限 128 条（每条约 60 字符，超限整体清空重来——配对可由数据事件重建）。
             if (csv.length() > 8000) csv.setLength(0);
             prefs.edit().putString("renderMap", csv.toString()).apply();
         } catch (RuntimeException error) {
@@ -831,7 +627,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /** 从宿主 prefs 回放学到的 sid→pkg 配对（进程启动后首次调用生效）。 */
     private static void restoreRenderMap(Context context) {
         if (renderMapRestored) return;
         renderMapRestored = true;
@@ -851,15 +646,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /**
-     * 渲染/解码卡的转发门控——与通知通路同一套名单规则。
-     *
-     * <p>此前这条链（applyViewText → adoptRenderCard）完全没有名单检查：
-     * 用户在列表里关掉京东，京东卡照样推到手表，看起来像「改名单必须重启运动健康」。
-     * 现在按真实来源包名（renderSource）判生效态：仅选中模式勾了才转发；
-     * 全部应用模式默认转发、显式关闭即屏蔽。配置读不到时不拦（fail-open），
-     * 避免 Provider 暂时不可达把所有卡片误杀。
-     */
     private boolean renderAllowed(String serviceId) {
         String pkg = renderSource(serviceId);
         Context context = hostContext != null ? hostContext : currentAppContext();
@@ -873,19 +659,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /**
-     * 场景代发卡的来源应用自动入册 OBSERVED。
-     *
-     * <p>京东/美团/饿了么这类走 {@code com.coloros.sceneservice} 代发的卡片
-     * 没有通知、没有 SDK 标记：PM 扫描（SYSTEM 分组）和通知通路的 observed
-     * 收录都发现不了。ui_data 的 {@code options.dataSourcePkgName} 是唯一
-     * 可靠来源归属——卡片第一次出现就是发现时机，走
-     * {@link SourceSettings#callHost} 的 {@code status} 方法 observed 路径
-     * 写进 OBSERVED 分组（上限 512），与通知通路入册同一条路。
-     *
-     * <p>context 不能只靠 {@link #hostContext}：它要等第一条通知流过
-     * {@link #post} 才赋值，宿主刚重启、卡片先到时会静默空转。
-     */
     private void markObserved(String pkg) {
         markObserved(pkg, null);
     }
@@ -894,9 +667,6 @@ final class XiaomiLiveRelay {
         Context context = hostContext != null ? hostContext : currentAppContext();
         if (context == null || pkg == null || pkg.isEmpty()) return;
         if (RENDER_SOURCE.equals(pkg)) return;
-        // 幂等早退：进度卡的 data 事件每秒级重复，每个包进程生命周期内
-        // 只做一次完整入册尝试（callHost IPC + 广播 + PM 查名都是重复开销）。
-        // 入册失败后的兜底是暂存 + UI 拉取，重试广播没有增量收益。
         if (!observedOnce.add(pkg + (sid == null ? "" : "@" + sid))) return;
         String label = appLabel(context, pkg);
         Bundle observed = new Bundle();
@@ -907,7 +677,6 @@ final class XiaomiLiveRelay {
         Log.i(TAG, "Observed pkg=" + pkg + " provider=" + (result != null ? "ok" : "unreachable"));
     }
 
-    /** 懒取当前进程 Application（宿主重启后、尚无通知流过时的 context 兜底）。 */
     private static Context currentAppContext() {
         try {
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
@@ -918,28 +687,16 @@ final class XiaomiLiveRelay {
         return null;
     }
 
-    /**
-     * 系统时钟的通知里剔除响铃闹钟（保留计时器 / 秒表岛）。
-     * 闹钟由闹钟联动专用通道推送，实况窗再来一张只会是无动作的重复卡。
-     */
     private static boolean isAlarmLike(Notification notice, Bundle extras) {
         if (Notification.CATEGORY_ALARM.equals(notice.category)) return true;
         String when = extras.getString("timerWhen");
         CharSequence text = notice.tickerText != null ? notice.tickerText : extras.getCharSequence(Notification.EXTRA_TEXT);
         String body = text == null ? "" : text.toString();
-        // 无计时读数、文案又明说「闹钟」的，按响铃处理；计时器/秒表有 timerWhen 或读数。
         return when == null && body.contains("闹钟");
     }
 
-    /** 媒体卡快照：标题、正文（歌手 + 时间）、进度（0..100，-1 未知）。 */
     private record MediaCardInfo(String title, String body, int progress) {}
 
-    /**
-     * 从 MediaSession 读取曲目 / 歌手 / 播放进度。
-     *
-     * <p>位置用「上次播放状态 + 时间流逝」估算（PlaybackState 的 position 是快照值），
-     * 只在播放中推进。拿不到元数据时返回 null，维持通知原文。
-     */
     private static MediaCardInfo readMediaCard(android.media.session.MediaController controller) {
         try {
             android.media.MediaMetadata metadata = controller.getMetadata();
@@ -977,7 +734,6 @@ final class XiaomiLiveRelay {
         return String.format(java.util.Locale.ROOT, "%d:%02d", total / 60, total % 60);
     }
 
-    /** 媒体卡每 5 秒校准一次进度与时间，播放推进才重推；卡片消失即自停。 */
     private void scheduleMediaRefresh(Context host, String key, ActiveEntry entry,
                                       android.media.session.MediaController controller) {
         Runnable task = new Runnable() {
@@ -1010,7 +766,6 @@ final class XiaomiLiveRelay {
         timerUpdates.postDelayed(task, 5_000L);
     }
 
-    /** 构造渲染卡的载体通知。来源应用解析不到 uid 时无法建包，直接放弃。 */
     private StatusBarNotification renderCarrier(String serviceId) {
         Context context = hostContext;
         if (context == null) return null;
@@ -1020,19 +775,14 @@ final class XiaomiLiveRelay {
                     context.getPackageManager().getApplicationInfo(pkg, 0);
             Notification carrier = new Notification();
             carrier.when = System.currentTimeMillis();
-            // 裸 Notification（无图标）可能被宿主/手表当无效通知丢弃。
-            // 用来源应用的真实图标资源，让载体尽量接近一条正常通知。
             carrier.icon = info.icon;
             try {
-                // Notification.smallIcon 不是公开字段，反射写入 mSmallIcon
-                // 让 getSmallIcon() 返回真实的应用图标而不是空包名回退。
                 java.lang.reflect.Field smallIconField =
                         Notification.class.getDeclaredField("mSmallIcon");
                 smallIconField.setAccessible(true);
                 smallIconField.set(carrier,
                         android.graphics.drawable.Icon.createWithResource(pkg, info.icon));
             } catch (Throwable ignored) {
-                // 反射失败不影响主流程，legacy icon 字段已设。
             }
             carrier.flags |= Notification.FLAG_ONGOING_EVENT;
             int id = Math.abs(serviceId.hashCode());
@@ -1046,12 +796,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /**
-     * 渲染文本是否像一张媒体卡。
-     *
-     * <p>媒体卡的渲染结构是 {@code 标题|作者|00:56|02:19}——带**两段**读数（当前位置
-     * 与总时长）。时钟倒计时、订单配送只有一段或没有读数，不会被误判。
-     */
     private static boolean looksLikeMedia(String raw) {
         if (raw == null) return false;
         int clocks = 0;
@@ -1061,19 +805,6 @@ final class XiaomiLiveRelay {
         return false;
     }
 
-    /**
-     * 媒体卡是否允许转发到手表。
-     *
-     * <p>媒体卡走 {@code media.seedling.client}，没有通知载体、也没有包名，
-     * 无法精确归因到某个应用。两条路径任一放行即可：
-     * <ul>
-     *   <li>「媒体播放实况」总开关打开；</li>
-     *   <li>来源列表里任意媒体应用（哔哩哔哩/抖音/音乐）被勾选。</li>
-     * </ul>
-     *
-     * <p>配置来源优先取界面广播推来的 {@link #pushed}（ColorOS 上唯一可达路径），
-     * 没有再退宿主 SharedPreferences 缓存。
-     */
     private boolean mediaLiveAllowed(String serviceId) {
         Bundle config = pushed;
         if (config != null) {
@@ -1104,27 +835,16 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /**
-     * 渲染卡的文案映射：第一段当标题，其余段拼成正文。
-     *
-     * <p>不能用 {@link #splitViewText} —— 那里为了抓计时器的读数会把所有非时间段
-     * 拼进标题，对「预计 19:19 送达 | 商家正在备货」这种两行卡会把正文也吞进标题。
-     * 渲染卡本来就拿不到读数，按段拆最接近手机上的视觉层级。
-     */
     private void applyRenderText(ActiveEntry entry, String raw, int progress) {
         if (raw == null) return;
         String sid = entry.key.substring(RENDER_PREFIX.length());
-        // 更新时也过名单门控：用户中途关掉应用开关，已建的卡立即收掉，
-        // 而不是留在表上等自然结束。媒体卡仍只受 mediaLiveAllowed 管。
         if (!looksLikeMedia(raw) && !renderAllowed(sid)) {
             cancelRenderFinish(sid);
             finishRenderCard(sid);
             return;
         }
-        // 卡片又出现了，撤销待执行的收尾。
         cancelRenderFinish(sid);
         java.util.List<String> parts = new java.util.ArrayList<>(4);
-        // 媒体卡（标题|作者|当前|总长）：从两段读数换算进度百分比。
         int mediaProgress = -1;
         String lastClock = null;
         for (String piece : raw.split("\\|")) {
@@ -1141,15 +861,12 @@ final class XiaomiLiveRelay {
                 }
                 continue;
             }
-            // 纯读数（场景卡片的剩余时间 "09:45"）不是语义，当标题会让整张卡
-            // 变成一串倒计时数字；步骤条（接单/取货/送达）也不是当前状态。
             if (parts.contains(item)) continue;
             parts.add(item);
             if (parts.size() >= 2) break;
         }
         if (parts.isEmpty() && lastClock == null) return;
         String title = parts.isEmpty() ? "计时" : parts.get(0);
-        // 单时钟（计时器 "01:28"）不是媒体双读数，就是正文/倒计时，保留为 body。
         String body = parts.size() > 1 ? parts.get(1) : (lastClock != null ? lastClock : "");
         if (progress < 0) progress = mediaProgress;
         if (progress < 0) progress = estimateStepProgress(raw);
@@ -1169,24 +886,11 @@ final class XiaomiLiveRelay {
         entry.lastSentAt = SystemClock.elapsedRealtime();
         Log.i(TAG, "render card applied title=" + title + " body=" + body
                 + (progress >= 0 ? " progress=" + progress : ""));
-        // 终态收窗：外卖/快递/打车这类进度卡到达 100%（已送达/已到达）就是业务
-        // 终点。手机的「已送达」卡片会一直挂着（订单完成态展示，ULE 容器复用不
-        // 触发 detach），等它的 hide 广播会永远等不到——手表实况窗就停在 100%
-        // 不消失（实测）。展示完成态 15 秒后主动收窗；期间若真有新内容（少见的
-        // 物流补充信息）会被下一条 applyRenderText 的 cancelRenderFinish 取消。
-        // 媒体卡不在此列：播放到 100% 不代表用户放下了（循环播放/切歌），仍由
-        // detach 的 hide 广播管收尾。
         if (progress >= 100 && !looksLikeMedia(raw)) {
             scheduleRenderFinish(sid);
         }
     }
 
-    /**
-     * 渲染卡收起后排队收尾。
-     *
-     * <p>ColorOS 的下拉通知栏、切后台都会让卡片短暂 detach，直接收掉会在手表上闪一下
-     * 就消失。给 15 秒宽限，期间任何一帧新文本都会取消这个任务。
-     */
     private void scheduleRenderFinish(String serviceId) {
         if (serviceId == null || !renderKeys.containsKey(serviceId)) return;
         cancelRenderFinish(serviceId);
@@ -1203,7 +907,6 @@ final class XiaomiLiveRelay {
         if (pending != null) timerUpdates.removeCallbacks(pending);
     }
 
-    /** 渲染卡对应的流体卡片被收起时调用，没有载体通知可等宽限，直接收尾。 */
     private void finishRenderCard(String serviceId) {
         String key = renderKeys.remove(serviceId);
         forcedEvents.remove(serviceId);
@@ -1214,7 +917,6 @@ final class XiaomiLiveRelay {
             if (entry.source != null) send(entry.source, entry.event,
                     entry.fluidTitle == null ? "" : entry.fluidTitle, "", "", "", -1, 2);
         } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // 收尾失败不影响后续卡片。
         }
         cancelTimerUpdate(entry);
         active.remove(key);
@@ -1222,23 +924,12 @@ final class XiaomiLiveRelay {
         Log.i(TAG, "render card finished sid=" + serviceId);
     }
 
-    /**
-     * 是否是「应用正在运行」这类通知壳子的占位文案。
-     *
-     * <p>{@code "时钟"正在运行} / {@code 点击查看详情或停止应用} 是 ColorOS 给前台服务
-     * 通知挂的说明，不是流体云内容。它会被 {@code op_fluid_serviceId} 一起带进来，
-     * 一旦当成正文推给手表，卡片就只剩这句没有信息的空壳。
-     *
-     * <p>注意这类通知**不能跳过**：ColorOS 的计时器把正文交给流体云后，通知列表里往往
-     * 只剩它一条，而它仍带着 serviceId，是卡片唯一的建卡依据。正确做法是换掉文案、留下卡。
-     */
     private static boolean isShellTitle(String title) {
         if (title == null || title.isEmpty()) return true;
         return title.contains("正在运行") || title.contains("点击查看详情")
                 || title.contains("停止应用");
     }
 
-    /** 拆出 {@code {标题, 时间}}；没有可用内容时返回 null。 */
     private static String[] splitViewText(String raw) {
         if (raw == null || raw.isEmpty()) return null;
         String clock = "";
@@ -1249,9 +940,6 @@ final class XiaomiLiveRelay {
             if (CLOCK.matcher(item).matches()) {
                 if (clock.isEmpty()) clock = item;
             } else if (!titleBuf.toString().contains(item)) {
-                // 把 clock 之外的段全部拼成标题，而不是只取第一段。
-                // 外卖/快递这类卡片常被拆成「预计 / 12:30 / 送达」三段，
-                // 只取首段会得到「预计」，把语义丢掉。
                 if (titleBuf.length() > 0) titleBuf.append(' ');
                 titleBuf.append(item);
             }
@@ -1271,7 +959,6 @@ final class XiaomiLiveRelay {
         return total * 1000L;
     }
 
-    /** 把 {@code mm:ss} / {@code hh:mm:ss} 换算成秒；解析失败返回 -1。 */
     private static int clockSeconds(String clock) {
         if (clock == null || clock.isEmpty()) return -1;
         int total = 0;
@@ -1295,17 +982,9 @@ final class XiaomiLiveRelay {
         return text;
     }
 
-    /**
-     * 只为了「语义节点」唤醒，而不是按秒续命。
-     *
-     * <p>卡片显示的是固定时刻，读数每跳一秒都不构成新内容。所以这里只在两个真正
-     * 改变内容的时刻醒来：进入最后一分钟、倒计时归零。一次 15 分钟的倒计时全程
-     * 只推 2 次，而不是原来那种每 30 秒一次（约 30 次）或每秒一次（约 900 次）。
-     */
     private void scheduleFluidRefresh(ActiveEntry entry) {
         cancelTimerUpdate(entry);
         if (entry.countingUp) {
-            // 秒表显示的是起点时刻，内容固定，无需续推；启停变化由探针发现。
             return;
         }
         long remaining = entry.fluidEndAt - System.currentTimeMillis();
@@ -1328,22 +1007,12 @@ final class XiaomiLiveRelay {
                     }
                 }
             }
-            // 归零后不再续推，卡片收尾交给通知生命周期。
             if (entry.fluidEndAt > System.currentTimeMillis()) scheduleFluidRefresh(entry);
         };
-        // 只在「进入最后一分钟」和「真正归零」两个节点醒来。
         long delay = remaining > ENDING_SOON_MS ? remaining - ENDING_SOON_MS : remaining;
         timerUpdates.postDelayed(entry.timerUpdate, delay);
     }
 
-    /**
-     * 读取流体云 serviceId，支持两个位置。
-     *
-     * <p>正常情况下它挂在 extras 的 {@code op_fluid_serviceId} 里。但 ColorOS 一旦把通知
-     * 交给流体云卡片接管，就会把这个键抽掉——实测计时器通知在接管后 extras 里查不到任何
-     * {@code op_fluid_*}，只剩 {@code tag}。好在 ColorOS 建通知时把 serviceId 同时写进了
-     * {@code tag}（{@code tag=268451854}），所以 tag 是更稳的那个锚点。
-     */
     private static String fluidServiceId(StatusBarNotification notification) {
         if (notification == null) return null;
         Bundle extras = notification.getNotification() == null
@@ -1353,30 +1022,18 @@ final class XiaomiLiveRelay {
                 Object value = extras.get("op_fluid_serviceId");
                 if (value != null) return String.valueOf(value);
             } catch (RuntimeException ignored) {
-                // extras 解析失败继续用 tag 兜底。
             }
         }
         String tag = notification.getTag();
         return tag != null && NUMERIC_SERVICE_ID.matcher(tag).matches() ? tag : null;
     }
 
-    /** 通知 tag 里带着的流体云 serviceId（ColorOS 用它做卡片归属，见 {@link #fluidServiceId}）。 */
     private static String taggedServiceId(StatusBarNotification notification) {
         if (notification == null) return null;
         String tag = notification.getTag();
         return tag != null && NUMERIC_SERVICE_ID.matcher(tag).matches() ? tag : null;
     }
 
-
-    /**
-     * 读取某个来源的联动配置，按可靠性从高到低依次尝试。
-     *
-     * <ol>
-     *   <li>界面广播推来的配置（最新、最可靠；ColorOS 上唯一真正可达的路径）；</li>
-     *   <li>跨进程 Provider（小米等无可见性限制的机型）；</li>
-     *   <li>宿主进程内持久化的上次配置（离线兜底）。</li>
-     * </ol>
-     */
     private Bundle resolveSettings(Context host, String source, Bundle observed) {
         Bundle config = pushed;
         if (config != null) {
@@ -1392,7 +1049,6 @@ final class XiaomiLiveRelay {
         if (cached != null) {
             LinkageDiagnostics.mark("LIVE_SETTINGS_CACHED");
             Log.i(TAG, "Using cached linkage settings for " + source);
-            // 离线兜底路径同样回放卡包档案：缓存里存的是推送过的档案 JSON。
             String cachedProfiles = cached.getString("profiles");
             if (cachedProfiles != null && DYNAMIC_PROFILES.isEmpty()) {
                 applyDynamicProfiles(cachedProfiles);
@@ -1401,7 +1057,6 @@ final class XiaomiLiveRelay {
         return cached;
     }
 
-    /** 把整包配置裁剪成单个来源视角的配置。 */
     private static Bundle perSource(Bundle config, String source) {
         Bundle out = new Bundle();
         out.putBoolean("liveEnabled", config.getBoolean("liveEnabled", false));
@@ -1414,10 +1069,6 @@ final class XiaomiLiveRelay {
         java.util.List<String> disabled = disabledList(config);
         java.util.List<Integer> categories = config.getIntegerArrayList("categoryValues");
         int index = packages == null ? -1 : packages.indexOf(source);
-        // 生效态三态语义：
-        // - 仅选中模式：勾了才转发（enabledPackages 含本包）；
-        // - 全部应用模式：默认转发，但用户显式关闭过的（disabledPackages）永远屏蔽。
-        // 这样「跳转服务」类卡片想不显示，直接关掉对应应用的开关即可，两种模式下都生效。
         boolean explicitOff = disabled != null && disabled.contains(source);
         boolean syncAll = config.getBoolean("syncAllFocus", false);
         out.putBoolean("enabled", syncAll ? !explicitOff : index >= 0);
@@ -1427,16 +1078,8 @@ final class XiaomiLiveRelay {
         return out;
     }
 
-    /**
-     * 读取“已勾选来源”列表。
-     *
-     * <p>界面广播用 {@code ArrayList<String>}，adb 手工下发只能给 {@code String[]}，
-     * 两种都要认，否则调试通道会静默判定成“没有勾选任何来源”。
-     */
     private static java.util.List<String> enabledList(Bundle config) {
         if (config == null) return null;
-        // 直接用 get() 取原始值：跨类型调用 getStringArrayList() 会触发系统的
-        // "Bundle: Key ... expected ArrayList" 告警，而这条路径每条通知都会走到。
         Object raw = config.get("enabledPackages");
         if (raw instanceof String[]) return java.util.Arrays.asList((String[]) raw);
         if (raw instanceof java.util.ArrayList) {
@@ -1449,7 +1092,6 @@ final class XiaomiLiveRelay {
         return null;
     }
 
-    /** 「显式关闭」的来源列表（全部应用模式下的屏蔽例外），与 {@link #enabledList} 同构。 */
     private static java.util.List<String> disabledList(Bundle config) {
         if (config == null) return null;
         Object raw = config.get("disabledPackages");
@@ -1464,25 +1106,6 @@ final class XiaomiLiveRelay {
         return null;
     }
 
-    /**
-     * 把最近一次成功读取的联动配置留存在宿主进程自己的 SharedPreferences 里。
-     *
-     * <p>宿主进程是被注入的目标应用，写得进自己的目录，不需要跨应用权限。
-     * 这样即使模块 App 之后被系统限制启动，实况窗仍能按上次配置工作。
-     */
-    /**
-     * 把最近一次成功读取的联动配置留存在宿主进程自己的 SharedPreferences 里。
-     *
-     * <p>宿主进程是被注入的目标应用，写得进自己的目录，不需要跨应用权限。
-     * 这样即使模块 App 之后被系统限制启动，实况窗仍能按上次配置工作。
-     *
-     * <p>名单存<b>全量</b>而非按来源分键：旧实现每个来源各写一个
-     * {@code enabled.<pkg>} 键，只有 Provider 可达瞬间恰好流过的卡才会入缓存
-     * ——ColorOS 上模块进程常驻被冻结（oplus startup 拦截），新卡第一次出现
-     * 时 callHost 大概率失败，缓存里永远查无此包，被当「未勾选」整体过滤
-     * （淘宝闪购 me.ele 实测就这么漏掉的）。全量名单一次成功全量保存，
-     * 之后任何卡都能查到。
-     */
     private static void cacheSettings(Context host, String source, Bundle settings) {
         try {
             java.util.List<String> enabled = enabledList(settings);
@@ -1508,7 +1131,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /** 读取最近一次缓存的配置；从未成功读取过时返回 null。 */
     private Bundle cachedSettings(Context host, String source) {
         try {
             android.content.SharedPreferences prefs =
@@ -1526,8 +1148,6 @@ final class XiaomiLiveRelay {
             if (cachedProfiles != null && !cachedProfiles.isEmpty()) {
                 settings.putString("profiles", cachedProfiles);
             }
-            // 全量名单回放 perSource 语义：仅选中模式看勾选列表，
-            // 全部应用模式看显式关闭列表；没有全量名单的旧缓存退回单键。
             String enabledCsv = prefs.getString("enabledPackages", null);
             String disabledCsv = prefs.getString("disabledPackages", "");
             if (enabledCsv != null) {
@@ -1548,12 +1168,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /**
-     * 通知通路的语义刷新：与渲染通路共用同一套节点。
-     *
-     * <p>以前这里按固定间隔重推，只为让读数继续走；现在卡片显示的是固定时刻，
-     * 重推只是重复同一句话，所以只在进入最后一分钟和归零时醒来。
-     */
     private void scheduleTimerUpdate(Context host, ActiveEntry entry, long remaining) {
         entry.timerUpdate = () -> {
             if (active.get(entry.key) != entry) return;
@@ -1592,9 +1206,6 @@ final class XiaomiLiveRelay {
     boolean remove(StatusBarNotification notification) throws ReflectiveOperationException {
         ActiveEntry entry = active.get(cardKey(notification));
         if (entry == null) return false;
-        // ColorOS 把流体云通知本体撤下、改由系统卡片承载（日志 FluidCardReplaceNotificationHelper）。
-        // 此时立即结束会让卡片只活几十毫秒，手錶根本来不及收到。给一段宽限期，
-        // 期间同一来源再上报内容就取消收尾。
         if (isFluid(notification)) {
             schedulePendingFinish(entry);
             return true;
@@ -1640,14 +1251,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /**
-     * 把一条活动通知翻译成华为实况窗包，交给宿主内部的 {@code crt.b()} 下发。
-     *
-     * <p>字段结构严格保留上游项目验证过的形态，不要随手加字段：宿主用
-     * {@code Bundle.getString()} 逐个读取（{@code crt.d -> crm.e}），多写一个
-     * {@code Parcelable}（例如资源型 Icon）或换掉 {@code type} 的取值，都可能让
-     * 整包在手錶端解析失败，表现为“日志显示已下发，手上什么都没有”。
-     */
     private void send(
             StatusBarNotification source,
             String event,
@@ -1661,9 +1264,6 @@ final class XiaomiLiveRelay {
         StatusBarNotification packet = source.clone();
         Bundle extras = new Bundle();
         String displayBody = withProgress(body, progress, 120);
-        // 华为官方文档：type=1 基础文本模板，type=3 进度可视化模板。
-        // 手表端按 type 决定用哪套渲染布局（classes10 的 notice_progress_view 只在
-        // 进度模板下才会被填充）。有进度时强制走 3，否则回退用户偏好/基础模板。
         boolean hasProgress = progress >= 0 && progress <= 100;
         int liveType = hasProgress ? 3 : progressTemplate();
         extras.putCharSequence(Notification.EXTRA_TITLE, title);
@@ -1683,18 +1283,15 @@ final class XiaomiLiveRelay {
 
         if (hasProgress) {
             Bundle feature = new Bundle();
-            // progressType=1 走条形进度（0 是旧值、手表只当文本渲染）。
             feature.putInt("notification.live.feature.progressType", 1);
             feature.putInt("notification.live.feature.progress", progress);
             feature.putInt("notification.live.feature.progressColor", 0xFF3D7EFF);
             feature.putInt("notification.live.feature.progressBgColor", 0x333D7EFF);
-            // feature 文本槽位：部分表盘模板用它们替代 EXTRA_TITLE/TEXT。
             feature.putString("notification.live.feature.titleText", clip(title, 24));
             feature.putString("notification.live.feature.contentText", clip(displayBody, 60));
             extras.putBundle("notification.live.feature", feature);
         }
 
-        // keepTime 控制实况窗驻留时长（毫秒）。给足 60s，避免手表端提前收卡。
         extras.putLong("notification.live.keepTime", 60_000L);
 
         packet.getNotification().extras = extras;
@@ -1712,21 +1309,6 @@ final class XiaomiLiveRelay {
                 + " title=" + title);
     }
 
-    /**
-     * ColorOS 流体云标记：{@code op_fluid_serviceId} 等 {@code op_fluid*} 键。
-     *
-     * <p>ColorOS 16 的流体云由 OPPO 泛在服务驱动，不会给源通知打
-     * {@code FLAG_PROMOTED_ONGOING}——实测系统计时器的通知既无 promoted 也无
-     * ongoing，只在关联的常驻通知上带 {@code op_fluid_serviceId}。因此这条键是
-     * ColorOS 侧唯一可靠的「存在流体云」信号。
-     */
-    /**
-     * 卡片归属标识。
-     *
-     * <p>小米超级岛一条通知就是一张卡，用通知 key 即可。ColorOS 的一次流体云会话会被
-     * 拆成多条通知（前台服务通知、聚合摘要、内容更新），只按 key 会出现同一张卡被反复
-     * 创建与销毁。这里按 {@code op_fluid_serviceId} 聚合，一条会话稳定对应一张卡。
-     */
     private static String cardKey(StatusBarNotification notification) {
         if (notification == null) return "";
         String serviceId = fluidServiceId(notification);
@@ -1736,7 +1318,6 @@ final class XiaomiLiveRelay {
         return notification.getKey();
     }
 
-    /** 是否属于 ColorOS 流体云通知。 */
     private static boolean isFluid(StatusBarNotification notification) {
         return notification != null
                 && notification.getNotification() != null
@@ -1752,28 +1333,16 @@ final class XiaomiLiveRelay {
                 if (key != null && key.startsWith("op_fluid")) return true;
             }
         } catch (RuntimeException ignored) {
-            // extras 解析失败按无标记处理。
         }
         return false;
     }
 
-    /**
-     * 从步骤条文本估算进度百分比。
-     *
-     * <p>京东/美团等配送卡的步进器（接单→取货→送达）在 ULE 里是自绘控件，
-     * 不是标准 ProgressBar，{@code collectProgress} 采不到。退而求其次，
-     * 从步骤标签和当前状态文案推断百分比。
-     *
-     * <p>已知模式：3 步配送（接单/取货/送达）+ 状态文案定位当前阶段。
-     */
     private static int estimateStepProgress(String raw) {
         if (raw == null || raw.isEmpty()) return -1;
-        // 只处理有 3 步配送标签的卡片（接单|取货|送达 或类似变体）。
         boolean hasStep1 = raw.contains("接单");
         boolean hasStep2 = raw.contains("取货") || raw.contains("出餐") || raw.contains("出库");
         boolean hasStep3 = raw.contains("送达") || raw.contains("收货");
         if (!hasStep1 || !hasStep2 || !hasStep3) return -1;
-        // 用当前状态文案定位阶段。
         if (raw.contains("已送达") || raw.contains("已收货") || raw.contains("确认收货")) return 100;
         if (raw.contains("正在送货") || raw.contains("配送中") || raw.contains("派送中")
                 || raw.contains("正在派送") || raw.contains("骑手")) return 65;
@@ -1782,7 +1351,6 @@ final class XiaomiLiveRelay {
         if (raw.contains("待取") || raw.contains("待配送") || raw.contains("备货中")
                 || raw.contains("商家正在备货") || raw.contains("骑手正在取货")) return 25;
         if (raw.contains("已接单") || raw.contains("商家已接单") || raw.contains("等待商家")) return 10;
-        // 有步骤标签但没有状态文案——给个 30% 占位让手表至少走进度模板。
         return 30;
     }
 
@@ -1794,12 +1362,6 @@ final class XiaomiLiveRelay {
         return clip(text.isEmpty() ? percent : percent + " · " + text, limit);
     }
 
-    /**
-     * 读取用户配置的实况窗模板类型（1=基础文本，3=进度可视化）。
-     *
-     * <p>优先取界面广播推来的 {@link #pushed}（ColorOS 上唯一可达路径），
-     * 其次是宿主 {@code linkage_cache}，都没配置时回退基础模板。
-     */
     private int progressTemplate() {
         Bundle config = pushed;
         if (config != null) return config.getInt("progressTemplate", 1) == 3 ? 3 : 1;
@@ -1850,33 +1412,17 @@ final class XiaomiLiveRelay {
                 : String.format(Locale.ROOT, "剩余 %02d:%02d", seconds / 60, seconds % 60);
     }
 
-    /**
-     * 把「会走的读数」翻译成「不会变的语义」。
-     *
-     * <p>华为实况窗是静态渲染，没有插值字段：推一个 {@code 14:32} 过去，它不会自己往下走，
-     * 几秒后就变成错的，只能不停重推纠正。而「预计 14:32 结束」描述的是一个确定的事实，
-     * 渲染一次就永久成立——除非用户在手机上调了时长。
-     *
-     * <p>对应关系：
-     * <ul>
-     *   <li>倒计时 → {@code 预计 14:32 结束}，最后一分钟 → {@code 即将结束}</li>
-     *   <li>秒表 → {@code 22:15 起}（正计时没有终点，用起点锚定）</li>
-     *   <li>方向未判定 → 保留原始读数，不编造时刻</li>
-     * </ul>
-     */
     private static String timerSemanticText(ActiveEntry entry) {
         if (entry.countingUp) {
             return entry.countStart > 0 ? clockText(entry.countStart) + " 起" : "计时中";
         }
         long endAt = entry.fluidEndAt;
         if (endAt <= 0) {
-            // 首帧还没判出方向（或已暂停）：给原始读数，别假装知道结束时间。
             return entry.lastClockMs > 0 ? timerText(entry.lastClockMs) : "";
         }
         return endAtText(endAt);
     }
 
-    /** 用「固定时刻」表达一个截止时间，替代会走的读数。 */
     private static String endAtText(long endAtMillis) {
         long left = endAtMillis - System.currentTimeMillis();
         if (left <= 0) return "已结束";
@@ -1884,7 +1430,6 @@ final class XiaomiLiveRelay {
         return "预计 " + clockText(endAtMillis) + " 结束";
     }
 
-    /** 时刻文本；跨天时补「明天」，避免 03:15 分不清是哪天。 */
     private static String clockText(long millis) {
         Date target = new Date(millis);
         String hhmm = new SimpleDateFormat("HH:mm", Locale.ROOT).format(target);
@@ -1999,7 +1544,6 @@ final class XiaomiLiveRelay {
     }
 
     private static boolean isTaobaoTakeout(String source, JSONObject model) {
-        // The food-order progress number drives its styled layout, which shows order stages.
         return ("com.taobao.taobao".equals(source) || "me.ele".equals(source))
                 && "foodDelivery".equalsIgnoreCase(model.optString("scene"));
     }
@@ -2062,8 +1606,6 @@ final class XiaomiLiveRelay {
                 || content.contains("登机口") || content.contains("航班")) {
             return "FLIGHT";
         }
-        // FIT 5 Pro 实测丢弃 NAVIGATION 卡片（2026-11-30 逐 event 隔离验证），
-        // 导航类一律降级为 DELIVERY 文本卡，保证至少能显示。
         if ("com.autonavi.minimap".equals(source)
                 || "com.baidu.BaiduMap".equals(source)
                 || "com.tencent.map".equals(source)
@@ -2073,8 +1615,6 @@ final class XiaomiLiveRelay {
         if (value.contains("queue") || content.contains("排队") || content.contains("取餐") || content.contains("制作中")) {
             return "QUEUE";
         }
-        // FIT 5 Pro 实测丢弃 TIMER 卡片（2026-11-30 逐 event 隔离验证），
-        // 计时类一律降级为 DELIVERY 文本卡。
         if (value.contains("timer") || value.contains("countdown")
                 || content.contains("倒计时") || content.contains("计时")) {
             return "DELIVERY";
@@ -2091,19 +1631,9 @@ final class XiaomiLiveRelay {
         if (content.contains("打车") || content.contains("司机") || content.contains("上车点") || content.contains("网约车")) {
             return "TAXI";
         }
-        // 无法归类时落到 DELIVERY：这是手表端验证过能渲染的文本卡类型。
-        // 返回官方枚举里不存在的 OTHER 会被手表直接丢弃，表现为“已下发但什么都不显示”。
         return "DELIVERY";
     }
 
-    /**
-     * ColorOS 流体云卡片内容的提取器。
-     *
-     * <p>优先按 OPPO 官方的意图共享结构解析（《OPPO 流体云推送指南》的
-     * {@code IntelligentIntent}）：{@code primary.title[].text} / {@code primary.content}
-     * 是标题与正文，{@code secondaryData.progress} 是进度，{@code entityName} 是垂域类型。
-     * 取不到时退回按键名候选表递归收集，兼容 UPK/OML 模板里自定义的变量名。
-     */
     private static final class FluidText {
         private static final String[] TITLE_KEYS = {
                 "maintitle", "primarytext", "contenttitle", "cardtitle", "bigtitle", "name"};
@@ -2116,7 +1646,6 @@ final class XiaomiLiveRelay {
 
         final String title;
         final String body;
-        /** 官方垂域类型：TAXI / DELIVERY / PICKUP / MATCH / NAVIGATION / TASK。 */
         final String entity;
         final long endAt;
         final int progress;
@@ -2140,7 +1669,6 @@ final class XiaomiLiveRelay {
                         collector.walk(new org.json.JSONTokener(trimmed).nextValue());
                         continue;
                     } catch (Exception ignored) {
-                        // 不是合法 JSON，退回逐行 key=value 解析。
                     }
                 }
                 collector.lines(trimmed);
@@ -2178,7 +1706,6 @@ final class XiaomiLiveRelay {
                     collector.time(END_KEYS), progress);
         }
 
-        /** {@code primary.title} 是数组（元素形如 {@code {"text":...,"color":...}}），不能当字符串取。 */
         private static String primaryTitle(JSONObject primary) {
             Object raw = primary.opt("title");
             if (raw instanceof org.json.JSONArray) {
@@ -2297,15 +1824,6 @@ final class XiaomiLiveRelay {
         }
     }
 
-    /**
-     * OPPO 官方垂域类型 → 华为实况窗事件枚举。
-     *
-     * <p>{@code entityName} 是《OPPO 流体云推送指南》定义的六种场景，比按包名猜准得多；
-     * 华为的事件枚举见 Live View Kit《实况窗支持对接的场景》（TAXI / DELIVERY / FLIGHT /
-     * TRAIN / QUEUE / PICK_UP / SCORE / RENT / TIMER / NAVIGATION / ...）。
-     * 两者能一一对上的直接透传，{@code TASK} 无对应垂域，落到已验证能渲染的文本卡。
-     * 未知类型返回 null，交给包名与内容兜底。
-     */
     private static String eventForEntity(String entity) {
         if (entity == null || entity.isEmpty()) return null;
         switch (entity.toUpperCase(Locale.ROOT)) {

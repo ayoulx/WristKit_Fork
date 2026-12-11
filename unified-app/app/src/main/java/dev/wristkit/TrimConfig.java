@@ -14,11 +14,6 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/**
- * Shared live-reloading configuration store reading host-local
- * {@code no_backup/huawei_trim/config.json} with mtime/size deduplication
- * so FileObserver bursts never parse JSON redundantly.
- */
 final class TrimConfig {
     static final String CONFIG_NAME = "config.json";
     private static final String DIR_NAME = "huawei_trim";
@@ -30,7 +25,6 @@ final class TrimConfig {
     private volatile JSONObject sportItems;
     private volatile long lastModified = -1L;
     private volatile long lastLength = -1L;
-    // Strong reference prevents GC of FileObserver.
     private FileObserver observer;
 
     TrimConfig(Application app) {

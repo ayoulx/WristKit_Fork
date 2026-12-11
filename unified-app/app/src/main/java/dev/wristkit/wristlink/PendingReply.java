@@ -14,15 +14,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-/**
- * 宿主 → 模块界面的回包通道。
- *
- * <p>宿主（com.huawei.health）受包可见性限制看不见 dev.wristkit，普通广播回不来。
- * {@link PendingIntent} 是应用自己签发的令牌：宿主只需要触发它，系统以应用自己的
- * 身份把回包投递给应用——绕开可见性限制，AOSP 标准解法。</p>
- *
- * <p>用法：应用侧 {@link #query} 发请求（内带回调令牌），宿主侧 {@link #reply} 回发。</p>
- */
 public final class PendingReply {
     public static final String ACTION_REPLY = "dev.wristkit.PENDING_REPLY";
     private static final String EXTRA_TOKEN = "dev.wristkit.reply_token";
@@ -31,7 +22,6 @@ public final class PendingReply {
 
     private PendingReply() {}
 
-    /** 宿主侧：从请求 Intent 里取回调令牌并回发数据。 */
     public static void reply(Context context, Intent request, Bundle data) {
         if (request == null) return;
         try {
@@ -46,10 +36,6 @@ public final class PendingReply {
         }
     }
 
-    /**
-     * 应用侧：发请求并等回包。请求广播发往 {@code targetPackage}，回包经 PendingIntent
-     * 投递回本应用的动态接收器。
-     */
     public static void query(Context context, String targetPackage, String requestAction,
                              Bundle args, long timeoutMs, Consumer<Bundle> callback) {
         if (context == null || targetPackage == null || requestAction == null) {

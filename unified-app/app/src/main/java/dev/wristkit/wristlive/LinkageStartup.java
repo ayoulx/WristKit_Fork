@@ -15,7 +15,6 @@ public final class LinkageStartup extends Application {
     public static void grantBridgeAccess(Context context) {
         for (String target : new String[]{"com.huawei.health", "com.miui.notification"}) {
             try {
-                // 根 URI 的读写授权既覆盖 /visibility，也是宿主解析 Provider 的可见性凭证。
                 context.grantUriPermission(target, SourceSettings.URI,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 context.grantUriPermission(target, SourceSettings.URI.buildUpon().appendPath("visibility").build(),

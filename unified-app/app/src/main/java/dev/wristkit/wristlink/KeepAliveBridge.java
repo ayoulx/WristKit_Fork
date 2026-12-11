@@ -9,14 +9,6 @@ import android.util.Log;
 
 import dev.wristkit.LinkageDiagnostics;
 
-/**
- * 宿主保活：:DaemonService 周期检查 :PhoneService，被杀就地拉起。
- *
- * <p>两个进程都是宿主自己的组件，同 UID 内 startService 即可，无需 Root；
- * :DaemonService 本身被系统回收后会因通知监听而自动重绑，回来再救 PhoneService。
- * 与进程净化不冲突——净化只动主界面/辅助进程，核心进程（:PhoneService /
- * :DaemonService）本来就在保护名单里。</p>
- */
 public final class KeepAliveBridge {
     private static final String TAG = "FitKeepAlive";
     private static final String HOST = "com.huawei.health";
@@ -27,7 +19,6 @@ public final class KeepAliveBridge {
 
     private KeepAliveBridge() {}
 
-    /** 由 {@code UnifiedModule} 在宿主 :DaemonService 进程调用。 */
     public static void install(Context app) {
         if (app == null || running) return;
         running = true;
@@ -68,7 +59,6 @@ public final class KeepAliveBridge {
         return false;
     }
 
-    /** 配置读取的小壳：keepalive 开关在推送快照里（host_keepalive，默认开）。 */
     private static final class BundleGuard {
         private long at;
         private boolean cached = true;

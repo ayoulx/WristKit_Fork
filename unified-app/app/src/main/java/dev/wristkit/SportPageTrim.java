@@ -21,10 +21,6 @@ import java.util.WeakHashMap;
 
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * Pure native, low-power, 120Hz-smooth Sport ("运动") page trimming with
- * cross-version runtime tab-bean signature discovery (zero OnPreDrawListener polling).
- */
 final class SportPageTrim {
     private static final String TRACK = "com.huawei.ui.homehealth.runcard.trackfragments.";
     private static final int PAGE_RECOMMEND = 500001;
@@ -92,7 +88,6 @@ final class SportPageTrim {
         SECTION_TITLES.put("跳绳小知识", "rope_knowledge");
     }
 
-    /** 这些推广段默认即精简（与横幅一致），用户可在设置里单独放行。 */
     private static final java.util.Set<String> DEFAULT_HIDDEN_SECTIONS =
             new java.util.HashSet<>(java.util.Arrays.asList("rope_courses", "rope_knowledge"));
 
@@ -104,7 +99,6 @@ final class SportPageTrim {
     private final Map<View, Integer> rootViewPageIds = new WeakHashMap<>();
     private final Map<View, Integer> rvCutoffPos = new WeakHashMap<>();
 
-    // Pre-resolved hot-path view IDs (zero string lookup during scroll/layout)
     private int idFitnessRv;
     private int idNormalView;
     private int idSection45;

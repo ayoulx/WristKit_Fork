@@ -18,10 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * Pure native 0ms Device tab trimming + VMall preload suppression +
- * HMS silent auth black status/nav bar elimination (cross-version & cross-OS safe).
- */
 final class DevicePageTrim {
     private static final String HOME = "com.huawei.ui.homehealth.";
 
@@ -31,7 +27,6 @@ final class DevicePageTrim {
     private static final Map<String, String> TIP_TITLES = new HashMap<>();
 
     static {
-        // Verified O(1) delegate names on host 17.0.10.330
         DELEGATE_SWITCHES.put("tjm", "hide.device.primary_card");
         DELEGATE_SWITCHES.put("tkc", "hide.device.device_list");
         DELEGATE_SWITCHES.put("tkn", "hide.device.tips");
@@ -43,7 +38,6 @@ final class DevicePageTrim {
         DELEGATE_SWITCHES.put("tjg", "hide.device.functions");
         DELEGATE_SWITCHES.put("tkd", "hide.device.features");
 
-        // Unobfuscated resource ID markers for ArkuiDeviceFragment delegates across versions
         ARKUI_CHILD_MARKERS.put("rl_tab_device", "hide.device.primary_card");
         ARKUI_CHILD_MARKERS.put("tab_all_device_layout", "hide.device.device_list");
         ARKUI_CHILD_MARKERS.put("tab_setting_benefit_layout", "hide.device.tips");
@@ -52,7 +46,6 @@ final class DevicePageTrim {
         ARKUI_CHILD_MARKERS.put("device_feature_container", "hide.device.features");
         ARKUI_CHILD_MARKERS.put("device_function_card", "hide.device.functions");
 
-        // Legacy DeviceFragment & CardDeviceFragment view ids
         LEGACY_ID_SWITCHES.put("device_global_search_view", "hide.device.search");
         LEGACY_ID_SWITCHES.put("auto_ota_top_layout", "hide.device.auto_upgrade_prompt");
         LEGACY_ID_SWITCHES.put("nearby_permission_top_layout", "hide.device.nearby_permission_prompt");

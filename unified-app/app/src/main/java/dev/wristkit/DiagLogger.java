@@ -12,11 +12,6 @@ import java.util.ArrayDeque;
 import java.util.Date;
 import java.util.Locale;
 
-/**
- * Lightweight, privacy-safe ring-buffer & persistent diagnostic logger stored at
- * {@code no_backup/huawei_trim/diagnostic.log} inside Huawei Health so both
- * non-root LSPatch embedded mode and Rooted LSPosed mode can export full diagnostics.
- */
 public final class DiagLogger {
     public static final String LOG_REL_PATH = "huawei_trim/diagnostic.log";
     private static final int MAX_MEM_LINES = 250;

@@ -36,10 +36,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Full-screen strict-Miuix UI host that embeds directly inside Huawei Health
- * ("我的 -> 长按『关于』"), working identically under LSPosed and non-root LSPatch!
- */
 object InAppMiuixHost {
 
     @Volatile

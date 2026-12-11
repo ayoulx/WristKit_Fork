@@ -143,9 +143,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (intent.action == OPEN_SETTINGS) settingsRequests++
         enableEdgeToEdge()
-        // 打开界面即把最新配置广播给宿主进程（包可见性受限时广播是可靠的下发通道）；
-        // 设置项变更时 SourceSettings 的 setter 也会再推一次。
-        // ensureDefaults：首次运行给常用应用（时钟/外卖/打车）预勾选，之后尊重用户改动。
         runCatching {
             dev.wristkit.wristlive.SourceSettings.ensureDefaults(this)
             dev.wristkit.wristlive.SourceSettings.pushConfig(this)
@@ -388,7 +385,6 @@ fun AssistantApp(
     }
 
     LaunchedEffect(Unit) {
-        // 应用启动即布置宿主保活闹钟（开关关闭时内部会自动撤掉）。
         dev.wristkit.keepalive.HostKeepAlive.schedule(context)
         refreshAll(false)
     }
@@ -519,8 +515,6 @@ fun AssistantApp(
                                 showDetails = true
                             },
                             onSetTargets = onSetTargets,
-                            // 开关类操作只触碰轻状态：全量 refreshAll 会重跑
-                            // Root 探测与 LSPosed 检测（几秒的「正在检查 Root 权限」）。
                             onRefreshState = { state = state.copy(loading = false) }
                         )
                     }
@@ -665,7 +659,6 @@ fun AssistantApp(
             }
         )
 
-        // 联动 Beta 确认弹窗挂根层：遮罩要盖住标题栏与底栏。
         LinkageBetaDialog(
             show = LinkageBetaGate.show.value,
             onCancel = { LinkageBetaGate.show.value = false },
@@ -676,10 +669,6 @@ fun AssistantApp(
         )
     }
 }
-
-// =========================================================================
-// Tab 0: 首页（对标 腕镜状态大卡 + HomeDocks 开关/权限横幅/重启按钮 一体卡片）
-// =========================================================================
 
 @Composable
 private fun HomeTabScreen(
@@ -714,8 +703,6 @@ private fun HomeTabScreen(
         !globalEnabled -> "精简已暂停"
         !state.inProcessMode && state.hookStatus == "failed" -> "模块初始化失败"
         !state.inProcessMode && state.hookStatus == "partial" -> "部分功能初始化失败"
-        // 轨迹里的 HOOK 标记会被轮转清理，读不到不等于没挂载：
-        // 作用域自证有应答就是挂载证据。
         !state.inProcessMode && state.hookStatus.isEmpty() && state.lsposed.isCoreReady -> "运行正常"
         else -> "运行正常"
     }
@@ -916,10 +903,6 @@ private fun HomeTabScreen(
     }
 }
 
-// =========================================================================
-// Tab 1: 界面（完整保留 v2.4.2 简洁分组与总开关逻辑 + Miuix 蓝色选中底色 + 零灰色分割线）
-// =========================================================================
-
 @Composable
 private fun TrimTabScreen(
     insets: PaddingValues,
@@ -1013,8 +996,6 @@ private fun TrimTabScreen(
         }
     }
 }
-
-// —— 净化：进程 / 任务 ——
 
 @Composable
 private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
@@ -1476,10 +1457,6 @@ private fun MiuixExpandableGroup(
     }
 }
 
-// =========================================================================
-// Tab 3: 设置（严格还原 腕镜 SettingsScreen + LogsScreen + AboutScreen）
-// =========================================================================
-
 @Composable
 private fun SettingsTabScreen(
     insets: PaddingValues,
@@ -1638,9 +1615,6 @@ private fun SettingsGroup(
     )
 }
 
-/**
- * Exact reconstruction of WristMirror's `LogsScreen.kt`.
- */
 @Composable
 private fun LogsSubPage(
     onExportFile: () -> Unit,

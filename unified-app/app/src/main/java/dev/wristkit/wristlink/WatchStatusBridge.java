@@ -20,17 +20,6 @@ import java.util.function.Consumer;
 import dev.wristkit.LinkageDiagnostics;
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * 华为健康 {@code :PhoneService} 内的手表状态桥。
- *
- * <p>职责：采集连接态 / 名称 / 电量 / 充电状态，应答小组件与磁贴的查询广播，
- * 并把电量变化分发给 {@link BatteryAlertBridge}。</p>
- *
- * <p>电量来源（与 HyperWatchLink 的 {@code HealthWatchStatusCollector} 同构，去掉主动 TLV 查询）：
- * ① 被动收 {@code com.huawei.bone.action.BATTERY_LEVEL} / {@code CONNECTION_STATE_CHANGED}；
- * ② hook {@code HwDeviceStatusPushManager} 的充电状态入册；
- * ③ 进程内 SharedPreferences 缓存，热重启不丢。</p>
- */
 public final class WatchStatusBridge {
     static final String TAG = "FitWatchStatus";
     private static final String HOST = "com.huawei.health";
@@ -45,7 +34,6 @@ public final class WatchStatusBridge {
     private static final String KEY_CHARGING = "charging";
     private static final String KEY_UPDATED_AT = "updated_at";
 
-    /** 宿主侧实时快照；{@code battery < 0} 表示未测到。 */
     public record HostStatus(boolean connected, String name, int battery, boolean charging, long at) {}
 
     private static final WatchStatusBridge INSTANCE = new WatchStatusBridge();
@@ -66,12 +54,10 @@ public final class WatchStatusBridge {
         return INSTANCE;
     }
 
-    /** 电量 / 连接变化监听（例如电量提醒桥）。 */
     public static void addListener(Consumer<HostStatus> listener) {
         if (listener != null) LISTENERS.add(listener);
     }
 
-    /** 由 {@code UnifiedModule} 在 :PhoneService 进程调用；Context 到手后再完成安装。 */
     public static void install(XposedInterface framework, ClassLoader loader) {
         INSTANCE.loader = loader;
         try {
@@ -83,7 +69,6 @@ public final class WatchStatusBridge {
         }
     }
 
-    /** Application.onCreate 之后调用：注册接收器并触发首次刷新。 */
     public void onContext(Context context) {
         if (app != null) return;
         app = context.getApplicationContext();
@@ -94,8 +79,6 @@ public final class WatchStatusBridge {
         LinkageDiagnostics.mark("WATCH_STATUS_READY");
         Log.i(TAG, "Watch status bridge ready");
     }
-
-    // —— 采集 ——
 
     private void registerStatusReceiver() {
         try {
@@ -187,11 +170,6 @@ public final class WatchStatusBridge {
         refresh(true);
     }
 
-    /**
-     * 刷新连接态 / 名称并发布快照。
-     *
-     * @param forceNotify {@code true} 时即使快照没变也通知监听者（电量提醒桥需要逐次判定）
-     */
     private void refresh(boolean forceNotify) {
         HostStatus previous = lastStatus;
         HostStatus status = readHostStatus();
@@ -223,7 +201,6 @@ public final class WatchStatusBridge {
                 if (rawName instanceof String s && !s.isBlank()) name = s.trim();
             }
         } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // 反射路径随宿主版本变化；拿不到就按未连接处理，绝不瞎猜。
         }
         return new HostStatus(connected, name, cachedBattery,
                 connected && cachedCharging, lastUpdatedAt);
@@ -238,20 +215,14 @@ public final class WatchStatusBridge {
                 mode.getField("CONNECTED_MAIN_DEVICES_WITHOUT_AW70").get(null), null, TAG);
     }
 
-    // —— 查询应答 ——
-
     private void registerQueryReceiver() {
         try {
-            // 早期版本用 getSentFromUid 校验发送方——宿主看不见 dev.wristkit 时
-            // 该值被屏蔽，请求被自己的守卫误杀（注册成功却永远没有应答）。
-            // 回包内容（电量/连接态）无敏感性，不再校验身份。
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) {
                     if (intent == null) return;
                     String request = intent.getStringExtra(WatchStatusQuery.EXTRA_REQUEST);
                     if (request == null || request.length() > 64) return;
                     LinkageDiagnostics.mark("WATCH_STATUS_QUERY_RECV");
-                    // 现算连接态再应答；电量仍走被动缓存（与 HyperWatchLink 一致，不主动发 TLV 查询）。
                     HostStatus status = readHostStatus();
                     lastStatus = status;
                     PendingReply.reply(context, intent, buildResult(request, status));
@@ -277,8 +248,6 @@ public final class WatchStatusBridge {
         data.putLong(WatchStatusQuery.RESULT_AT, status.at());
         return data;
     }
-
-    // —— 进程内缓存 ——
 
     private SharedPreferences prefs() {
         return app.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE);

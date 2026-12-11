@@ -10,15 +10,7 @@ import android.service.quicksettings.TileService;
 
 import dev.wristkit.LinkageDiagnostics;
 
-/**
- * 控制中心磁贴：手表电量数字（移植自 HyperWatchLink {@code WatchBatteryTileService}）。
- *
- * <p>点按测一次（向健康 {@code :PhoneService} 发查询），展开时按缓存重绘。
- * 数字画进图标本身——HyperOS 紧凑磁贴不渲染 label。与小组件共享
- * {@link WatchStatusCache}，任一端刷新另一端跟随。</p>
- */
 public final class WatchBatteryTileService extends TileService {
-    /** 查询往返最长 5 秒，防连点。 */
     private volatile boolean measuring;
 
     @Override
@@ -72,7 +64,6 @@ public final class WatchBatteryTileService extends TileService {
         } else {
             label = level + "%";
             if (snapshot.charging()) label = label + " 充电中";
-            // HyperOS 会按主题色重染图标，彩色位图保留不住，白色数字对比度最高。
             state = Tile.STATE_ACTIVE;
             if (!snapshot.connected()) {
                 label = level + "% 未连接";
@@ -100,14 +91,12 @@ public final class WatchBatteryTileService extends TileService {
         }
     }
 
-    /** 设置页查完电量后让磁贴跟着重绘。 */
     public static void requestUpdate(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return;
         try {
             TileService.requestListeningState(context,
                     new ComponentName(context, WatchBatteryTileService.class));
         } catch (RuntimeException unavailable) {
-            // 部分桌面拒绝该请求；下次展开磁贴自然会重绘。
         }
     }
 }

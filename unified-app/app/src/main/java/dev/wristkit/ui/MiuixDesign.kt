@@ -81,11 +81,6 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
-/**
- * Secondary segmented TabRow with HyperOS Miuix Blue selected capsule background.
- * Dynamically computes per-tab minWidth so 4-tab and 5-tab bars ("今日/运动/设备/我的/底栏")
- * always fit evenly across the screen without clipping the last tab.
- */
 @Composable
 internal fun MiuixBlueTabRow(
     tabs: List<String>,
@@ -93,8 +88,6 @@ internal fun MiuixBlueTabRow(
     onSelected: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 自绘滚动胶囊行：miuix TabRow 的固定 minWidth+内边距在 7 个子页时把
-    // 标签挤成「…」。LazyRow + 选中自动滚动，保证当前页永远可见。
     val listState = rememberLazyListState()
     LaunchedEffect(selectedIndex) {
         listState.animateScrollToItem(selectedIndex)
@@ -128,9 +121,6 @@ internal fun MiuixBlueTabRow(
     }
 }
 
-/**
- * WristMirror `SectionCard`: Card with 16.dp insideMargin and zero internal dividers.
- */
 @Composable
 internal fun SectionCard(
     modifier: Modifier = Modifier,
@@ -143,10 +133,6 @@ internal fun SectionCard(
     )
 }
 
-/**
- * WristMirror `ActionButton`: authentic Miuix `Button` with 16.dp squircle cornerRadius
- * and `PaddingValues(horizontal = 16.dp, vertical = 13.dp)`.
- */
 @Composable
 internal fun ActionButton(
     text: String,
@@ -205,10 +191,6 @@ internal fun ActionButton(
     }
 }
 
-/**
- * Exact reconstruction of WristMirror's `HomeConnectionStatusCard`:
- * 120.dp height, pastel green/coral background, cropped 110.dp bottom-end watermark icon.
- */
 @Composable
 internal fun WristStatusHeroCard(
     ready: Boolean,
@@ -218,8 +200,6 @@ internal fun WristStatusHeroCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 跟随 App 主题而非系统主题：App 深色 + 系统浅色（或反之）时，
-    // isSystemInDarkTheme() 与 onSurface（白字）会打架，卡片底色配白字看不见。
     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val cardColor = when {
         ready && isDark -> Color(0xFF1A3825)
@@ -299,11 +279,6 @@ internal fun WristStatusHeroCard(
     }
 }
 
-/**
- * Exact reconstruction of HomeDocks' `PermissionBanner` / `LsposedBanner`:
- * Pastel rounded inner banner inside a white Card, bare check/close icon, colored title & summary,
- * and plain colored action label on the right (no circles, no pill badges, no gray dividers).
- */
 @Composable
 internal fun HomeDocksBanner(
     title: String,
@@ -312,7 +287,6 @@ internal fun HomeDocksBanner(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    // 跟随 App 主题（同英雄卡：系统/应用主题不一致时浅底配白字看不见）。
     val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val bgColor = when {
         ok && isDark -> Color(0xFF1B3323)
@@ -376,9 +350,6 @@ internal fun HomeDocksBanner(
     }
 }
 
-/**
- * WristMirror `PreferenceIcon` for Settings & About rows.
- */
 @Composable
 internal fun PreferenceIcon(icon: ImageVector, contentDescription: String? = null) {
     Icon(
@@ -391,9 +362,6 @@ internal fun PreferenceIcon(icon: ImageVector, contentDescription: String? = nul
     )
 }
 
-/**
- * WristMirror `CollapsingPage` for main tabs and fullscreen slide-in subpages.
- */
 @Composable
 internal fun CollapsingPage(
     title: String,
@@ -452,11 +420,6 @@ internal fun pageContentPadding(insets: PaddingValues): PaddingValues {
     )
 }
 
-/**
- * Centered Miuix modal dialog host modeled on WristMirror's `CenteredIntroductionHost`.
- * Rendered as an in-tree full-bleed modal layer so it works identically on Android 17+
- * and inside Xposed `InAppMiuixHost` without nested WindowManager sizing issues.
- */
 @Composable
 internal fun CenteredMiuixDialogHost(
     show: Boolean,
@@ -529,10 +492,6 @@ internal fun CenteredMiuixDialogHost(
         }
     }
 }
-
-// =========================================================================
-// Pure-Kotlin Vector Icons (100% Xposed / InAppMiuixHost safe)
-// =========================================================================
 
 private fun svgFillIcon(name: String, pathData: String): ImageVector {
     val nodes = PathParser().parsePathString(pathData).toNodes()

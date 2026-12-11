@@ -143,7 +143,6 @@ internal fun formatDiagnosticReport(
         brand = android.os.Build.BRAND,
         userId = android.os.Process.myUid() / 100000
     ) + run {
-        // 方向锁定排查：当前旋转设置 + 上次重启前后的读数。
         val rotation = runCatching {
             android.provider.Settings.System.getInt(
                 context.contentResolver,
@@ -193,7 +192,6 @@ private fun formatReportWithSettings(
     val linksUsable = supported && linkageEnabled && state.rootAvailable
     val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US)
     fun has(code: String) = processEvents.any { it.code == code }
-    // 平台措辞：小米=超级岛/通知管理。
     val liveName = "超级岛"
     val sourceScopeName = "通知管理"
 

@@ -2,10 +2,6 @@ package dev.wristkit.purge;
 
 import java.util.Map;
 
-/**
- * 运动健康净化配置（移植自 HyperWatchLink HealthPurificationConfig，
- * 同一宿主基线 17.0.10.330）。默认全部关闭，绝不默认开启。
- */
 public final class PurgeConfig {
     public static final String RELEASE_MAIN = "purge.release_main";
     public static final String RELEASE_ON_TASK_REMOVED = "purge.release_on_task_removed";
@@ -50,7 +46,6 @@ public final class PurgeConfig {
                 || disableTelemetry || trimStartupSdks || throttlePeriodic;
     }
 
-    /** 从推送快照 / prefs 映射构建。 */
     public static PurgeConfig read(Map<String, ?> values) {
         if (values == null) return DEFAULT;
         return new PurgeConfig(

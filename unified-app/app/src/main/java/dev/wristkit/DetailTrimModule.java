@@ -103,9 +103,6 @@ public final class DetailTrimModule extends XposedModule {
             Log.w(TAG, "Module logo path unavailable", error);
         }
         ClassLoader loader = app.getClassLoader();
-        // 内置（LSPatch / NPatch 重签名）场景专属修复层，必须在任何精简逻辑之前完成接管：
-        // 宿主 SecurityChecker 会因 APK 路径含 cache/lspatch 判定被篡改，在登录主交互阶段
-        // 直接 System.exit(0)，表现为打开即闪退。LSPosed + 官方原版签名场景完全不介入。
         if (embedded) {
             safeInstall("HostSecurityGuard", () -> HostSecurityGuard.install(this, loader));
             safeInstall("HmsLiteLoginGuard",

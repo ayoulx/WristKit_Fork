@@ -10,27 +10,6 @@ import java.lang.reflect.Modifier;
 
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * LSPatch 重签名场景下的华为账号登录修复层（强制切换至宿主内置的 HMS Lite / OAuth2 网页登录）。
- *
- * <p>背景：重签名后的 {@code com.huawei.health} 走 HMS Core（{@code com.huawei.hwid}）AIDL 登录时，
- * HMS Core 会在独立进程中校验调用方 APK 的证书指纹并向服务器比对，必然返回 {@code 6003}。
- *
- * <p>宿主内置了一套面向无 HMS Core 设备的官方回退登录链路（HMS Lite SDK / {@code ThirdPartyLoginManager}），
- * 通过 WebView OAuth2（{@code oauth2/v3/authorize} + {@code hms://redirect_url}）直接向华为运动健康后端
- * 换取 AccessToken（{@code /commonAbility/userAccessToken/obtain}），完全不经过 {@code com.huawei.hwid} 进程。
- *
- * <p>总开关为 {@code health.compact.a.CommonUtil#ab(Context)}（反编译日志名 {@code isHmsLiteEnable}）：
- * <ul>
- *   <li>非 EMUI 设备上，只要 {@code SharedPreferences("hmslite").getBoolean("use-status", false)} 为 {@code true}，
- *       该方法即原生返回 {@code true}；</li>
- *   <li>对于已验证宿主版本（{@code 1700010330}），同步 hook {@code CommonUtil#ab(Context)} 恒返回 {@code true}，
- *       确保 EMUI 等环境也稳定走 HMS Lite 链路。</li>
- * </ul>
- *
- * <p>本修复仅在检测到 LSPatch / NPatch 重打包宿主时生效；LSPosed + 官方原版 APK 场景完全不介入，
- * 保留原有 HMS Core 无感登录能力。
- */
 final class HmsLiteLoginGuard {
     private static final String COMMON_UTIL_CLASS = "health.compact.a.CommonUtil";
     private static final String IS_HMS_LITE_METHOD_1700010330 = "ab";

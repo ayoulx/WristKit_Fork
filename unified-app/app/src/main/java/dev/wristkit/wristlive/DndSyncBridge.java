@@ -94,21 +94,13 @@ public final class DndSyncBridge extends XposedModule {
         }
     }
 
-    /**
-     * Suppresses non-priority notification and Live Window pushes to the watch while Xiaomi
-     * system DND is active and Phone -> Watch DND linkage is enabled. Priority exceptions
-     * permitted by the user's system DND rules (e.g. alarms, starred contacts, repeat callers)
-     * continue to pass through via Ranking.matchesInterruptionFilter().
-     */
     static boolean shouldSuppressForPhoneDnd(
             NotificationListenerService service, StatusBarNotification sbn) {
         if (service == null || sbn == null) return false;
-        // 勿扰联动仅小米系提供；OPPO 系已整体移除，任何情况下都不拦截推送。
         if (!dev.wristkit.PlatformProfile.supportsDndLinkage()) return false;
         if (!SourceSettings.isPhoneDndActive(service)) return false;
         Bundle config = call(service, "dnd_config", null);
         if (!SourceSettings.sendsToWatch(config.getInt("mode"))) return false;
-        // 用户显式指定的穿透应用优先于勿扰规则：家人消息这类提醒不该被静音吞掉。
         String[] passApps = config.getStringArray("passApps");
         if (passApps != null) {
             String packageName = sbn.getPackageName();
@@ -155,7 +147,6 @@ public final class DndSyncBridge extends XposedModule {
                         handler.postDelayed(readPhone, 180);
                     }
                 });
-        // 界面广播配置快照：Provider 不可达时 callHost 的兜底数据源。
         try {
             context.registerReceiver(new BroadcastReceiver() {
                 @Override public void onReceive(Context receiverContext, Intent intent) {
@@ -190,7 +181,6 @@ public final class DndSyncBridge extends XposedModule {
                         }
                     });
         } catch (RuntimeException error) {
-            // Provider 可见性受限时手动同步观察器挂不上；勿扰主链路不受影响。
             LinkageDiagnostics.mark("DND_REQUEST_OBSERVER_UNAVAILABLE");
             Log.w(TAG, "Could not observe manual DND sync requests", error);
             return;
@@ -238,9 +228,6 @@ public final class DndSyncBridge extends XposedModule {
                     LinkageDiagnostics.mark("DND_PUSH_SAMPLE");
                     sendNativeDisturbSample(device, desired);
                 } else {
-                    // 能力位没报 disturb_sync_sample 的表（GT 6 Pro 等）也要试发：
-                    // 样例 TLV 是设置写入，不支持的表会忽略；按能力位静默跳过
-                    // 等于手机→手表方向在新表上永远缺失（实测确实如此）。
                     LinkageDiagnostics.mark("DND_PUSH_BEST_EFFORT");
                     sendNativeDisturbSample(device, desired);
                     if (!supportsLegacyAvoid) {
@@ -251,7 +238,6 @@ public final class DndSyncBridge extends XposedModule {
             }
 
             if (supportsSampleDisturb || !supportsLegacyAvoid) {
-                // Handled in :PhoneService so background sync works even when main UI is closed.
                 return;
             }
 
@@ -278,10 +264,6 @@ public final class DndSyncBridge extends XposedModule {
             return;
         }
         try {
-            // 旧移植只调了 nir.a(device)（把设备挂上扰动管理器），从未构造并发送
-            // 样例本身——手表当然不理。这里补全：按 watchHomeDndState 观察到的
-            // TLV 结构构造状态样例，经样例总线/扰动管理器的发送方法下发，
-            // 同时保留旧调用（部分固件由它触发同步）。
             Object disturbMgr = type("nir").getMethod("b").invoke(null);
             type("nir").getMethod("a", type(DEVICE)).invoke(disturbMgr, device);
             boolean sent = sendDisturbCommand(device, disturbMgr, desired);
@@ -296,13 +278,6 @@ public final class DndSyncBridge extends XposedModule {
         }
     }
 
-    /**
-     * 构造勿扰状态样例并寻找宿主的发送入口下发。
-     *
-     * <p>该通道实测是 JSON 载荷（手表上报 {@code {"disturbStatus":0/1}}），
-     * 先按 JSON 命令样例发，再试二进制 TLV 镜像。发送入口按签名特征找，
-     * 排除接收形状（onDataReceived 一族——上一轮就是误调了它，本地空转）。</p>
-     */
     private boolean sendDisturbCommand(Object device, Object disturbMgr, boolean desired) {
         String json = "{\"disturbStatus\":" + (desired ? 1 : 0) + "}";
         byte[][] payloads = new byte[][]{
@@ -321,8 +296,6 @@ public final class DndSyncBridge extends XposedModule {
                 }
             }
         }
-        // 没找到发送入口：把两个通道对象的公开方法面拓印进日志——下一轮按
-        // 真实 API 形状定发送入口，不再盲猜。
         if (disturbMgr != null) {
             LinkageDiagnostics.detail("DND_API_" + disturbMgr.getClass().getSimpleName(),
                     surfaceDump(disturbMgr));
@@ -335,7 +308,6 @@ public final class DndSyncBridge extends XposedModule {
         return false;
     }
 
-    /** 类的公开实例方法面（名字+参数个数），压缩成一行供日志拓印。 */
     private static String surfaceDump(Object target) {
         StringBuilder out = new StringBuilder();
         for (Method method : target.getClass().getMethods()) {
@@ -346,7 +318,6 @@ public final class DndSyncBridge extends XposedModule {
         return out.toString().trim();
     }
 
-    /** watchHomeDndState 的镜像布局：magic|0x0504|event|0x06010207|0x0301|len=1|state|0x0808。 */
     private static byte[] buildDisturbPayload(boolean desired) {
         java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(20);
         buffer.putInt(0x831a8418);
@@ -360,7 +331,6 @@ public final class DndSyncBridge extends XposedModule {
         return buffer.array();
     }
 
-    /** 构造 erp 样例对象：优先 (String,int,byte[]) 构造器，退回无参 + setter。 */
     private Object createDisturbSample(boolean desired, byte[] payload) {
         try {
             Class<?> sampleType = type("erp");
@@ -404,16 +374,12 @@ public final class DndSyncBridge extends XposedModule {
         }
     }
 
-    /** 在目标对象上找发送形态的实例方法并调用；排除接收一族。 */
     private boolean tryInvokeSend(Object target, Object device, Object sample) {
         Class<?> sampleType = sample.getClass();
-        // 先按名字偏好（send/write/push/notify/transmit），再退到形状匹配。
         for (int pass = 0; pass < 2; pass++) {
             for (Method method : target.getClass().getMethods()) {
                 if (method.getDeclaringClass() == Object.class) continue;
                 String name = method.getName().toLowerCase(java.util.Locale.ROOT);
-                // 接收/解析一族绝不能调：onDataReceived 的形状 (int,Device,ero) 与
-                // 发送一致，误调等于本地分发、手表毫无感知。
                 if (name.contains("receive") || name.contains("ondata")
                         || name.contains("parse") || name.contains("read")
                         || name.contains("get") || name.contains("regist")) continue;
@@ -424,7 +390,6 @@ public final class DndSyncBridge extends XposedModule {
                 if (!matchesSendShape(params, sampleType)) continue;
                 try {
                     method.setAccessible(true);
-                    // 按参数类型逐位填充：Device→设备、样例型→样例、String→来源标识、数值→0。
                     Object[] args = new Object[params.length];
                     for (int i = 0; i < params.length; i++) {
                         Class<?> p = params[i];
@@ -449,7 +414,6 @@ public final class DndSyncBridge extends XposedModule {
                             + "#" + method.getName());
                     return true;
                 } catch (Throwable ignored) {
-                    // 签名像但语义不对，继续试下一个候选。
                 }
             }
         }
@@ -463,15 +427,12 @@ public final class DndSyncBridge extends XposedModule {
             boolean devFirst = params.length >= 2
                     && (params[0].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[0]))
                     && (params[1].isAssignableFrom(sampleType) || base.isAssignableFrom(params[1]));
-            // (Device, 样例) / (Device, 样例, …)
             if (devFirst) return true;
-            // (String, Device, 样例)：srcPkgName 打头的发送面。
             if (params.length >= 3 && params[0] == String.class) {
                 boolean dev = params[1].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[1]);
                 boolean smp = params[2].isAssignableFrom(sampleType) || base.isAssignableFrom(params[2]);
                 if (dev && smp) return true;
             }
-            // (int/long, Device, 样例)
             if (params.length == 3 && (params[0] == int.class || params[0] == long.class)) {
                 boolean dev = params[1].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[1]);
                 boolean smp = params[2].isAssignableFrom(sampleType) || base.isAssignableFrom(params[2]);
@@ -538,7 +499,6 @@ public final class DndSyncBridge extends XposedModule {
                 return;
             }
             if ((int) setting.getMethod("getDeviceAvoidDisturbTimeSwitch").invoke(record) == 1) {
-                // The legacy packet uses a single slot for both the schedule and the manual switch.
                 finishPhone("watch_schedule");
                 return;
             }
@@ -686,14 +646,6 @@ public final class DndSyncBridge extends XposedModule {
         Log.i(TAG, "Watch DND report observers ready");
     }
 
-    /**
-     * 「手机勿扰时手表静默收通知」（WatchLink 作者的下位替代方案：
-     * 华为没预留手表勿扰写入接口，改为手机勿扰期间推表通知静音）。
-     *
-     * <p>拦截宿主进程的 sendBroadcast：凡带 data_extra_reminder_status 的
-     * 推表通知（com.huawei.bone.ACTION_NOTIFICATION_PUSH），手机勿扰开启时
-     * 把提醒位清零（0=不响铃不振动，通知本体照常送达）。</p>
-     */
     private void installSilentPushHook() {
         try {
             Class<?> wrapper = Class.forName("android.content.ContextWrapper", false, loader);
@@ -745,7 +697,6 @@ public final class DndSyncBridge extends XposedModule {
     }
 
     private static int watchHomeDndState(byte[] data) {
-        // Watch Home publishes its system switch as a Wear Engine sample with a one-byte state.
         if (data == null || data.length != 76 || data[0] != 55 || data[1] != 1
                 || data[2] != 1 || data[3] != WATCH_HOME.length || data[25] != 2
                 || data[26] != WEAR_ENGINE.length
@@ -858,13 +809,6 @@ public final class DndSyncBridge extends XposedModule {
         }, 450);
     }
 
-    /**
-     * 应用手机勿扰。
-     *
-     * <p>主路径走通知监听器的 {@code requestInterruptionFilter}（由 :DaemonService
-     * 的 WristLiveBridge 执行）——不需要「勿扰控制」授权，HyperWatchLink 验证过；
-     * 有授权时同时直调 {@code setInterruptionFilter} 作双保险，两边幂等。
-     */
     private void requestPhoneDnd(Context app, boolean on) {
         int filter = on ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
                 : NotificationManager.INTERRUPTION_FILTER_ALL;
@@ -883,7 +827,6 @@ public final class DndSyncBridge extends XposedModule {
                 manager.setInterruptionFilter(filter);
             }
         } catch (RuntimeException ignored) {
-            // 没有勿扰授权就只靠监听器路径，不再当失败。
         }
     }
 
@@ -937,7 +880,6 @@ public final class DndSyncBridge extends XposedModule {
         return Bundle.EMPTY;
     }
 
-    /** 诊断只报一次，避免每 2 秒刷同一条日志。 */
     private static volatile boolean unavailableLogged;
 
     private static String flag(boolean value) {

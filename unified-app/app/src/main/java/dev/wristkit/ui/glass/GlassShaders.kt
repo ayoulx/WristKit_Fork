@@ -1,16 +1,5 @@
-/*
- * Copyright (c) 2026 江上晚 (jiangshangwan) <liyd9745@gmail.com>
- * SPDX-License-Identifier: GPL-3.0-only
- * https://github.com/jiangshangwan/ClipboardFix
- * Modified for WristTrim on 2026-11-29: package relocation.
- */
 package dev.wristkit.ui.glass
 
-/**
- * 液态玻璃渲染管线用到的 AGSL 着色器源码（零依赖，纯 framework API）。
- *
- * <p>由 Java 版 GlassShaders 等价迁移而来；字符串内容与原版逐字节一致。
- */
 object GlassShaders {
 
     const val SDF =

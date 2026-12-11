@@ -68,7 +68,6 @@ internal fun LinkageTabScreen(
     var enabled by remember { mutableStateOf(SourceSettings.isLinkageEnabled(context)) }
     val canEnable = !state.inProcessMode && !state.loading && state.rootAvailable
         && state.hostInstalled && state.lsposed.isCoreReady && SourceSettings.isSupportedPhone()
-    // 勿扰联动与闹钟联动仅小米系提供：OPPO 系实测无法可靠实现，入口直接隐藏。
     val showDnd = remember { PlatformProfile.supportsDndLinkage() }
     val showAlarm = remember { PlatformProfile.supportsAlarmLinkage() }
     val tabs = remember {
@@ -136,12 +135,6 @@ internal fun LinkageTabScreen(
     }
 }
 
-/**
- * 联动 Beta 确认弹窗的全局挂载点。
- *
- * 弹窗的遮罩要盖住标题栏与底栏，只能画在根布局层（{@code MainActivity} 的根 Box），
- * 这里用一个极小的状态对象把触发（本页开关）与挂载（根布局）接起来。
- */
 internal object LinkageBetaGate {
     val show = mutableStateOf(false)
     var onConfirm: () -> Unit = {}
@@ -206,7 +199,6 @@ private fun AlarmLinkageSubTab(
                     enabled = state.canWrite && state.deskClockInstalled,
                     onCheckedChange = { onSetTargets(listOf(clockTarget), it) }
                 )
-                // 该 Tab 仅小米系可见（supportsAlarmLinkage），日历闹钟恒可用。
                 if (PlatformProfile.supportsAlarmLinkage()) {
                     SuperSwitch(
                         title = "日历闹钟同步至手表",
@@ -246,7 +238,6 @@ private fun SuperIslandLiveSubTab(
         allSources.count { SourceSettings.enabled(context, it.pkg) }
     }
     val hasSystemCatalog = remember(allSources) { SourceSettings.hasXiaomiCatalog(context) }
-    // 选项按机型能力显隐，而不是摆一个永远拿不到数据的开关。
     val supportsMediaLive = remember { PlatformProfile.supportsMediaLive() }
     val supportsCallLive = remember { PlatformProfile.supportsCallLive() }
     val supportsCatalog = remember { PlatformProfile.hasSourceCatalog() }
@@ -304,7 +295,6 @@ private fun SuperIslandLiveSubTab(
                         SourceSettings.setLiveEnabled(context, it)
                     }
                 )
-                // 同步范围：二选一，比开关更直观——用户一眼知道当前生效模式。
                 Text(
                     text = "同步范围",
                     style = MiuixTheme.textStyles.subtitle,
@@ -378,7 +368,6 @@ private fun SuperIslandLiveSubTab(
                     onClick = onOpenIslandSources
                 )
                 if (supportsCatalog) {
-                    // 超级岛来源名单是小米专属能力，ColorOS 没有对等目录可刷新。
                     SuperArrow(
                         title = "刷新系统超级岛名单",
                         summary = if (hasSystemCatalog) "已同步系统名单" else "打开小米焦点通知页自动获取",
@@ -407,16 +396,11 @@ internal fun SuperIslandSourcesSubPage(
             collator.compare(a.title, b.title)
         }
         list.forEach { src ->
-            // 显示生效态：全部应用模式下「从未设置」按开启显示（默认转发），
-            // 用户关掉后才显示关闭——开关状态和实际转发行为保持一致。
             enabledMap[src.pkg] = SourceSettings.effectiveEnabled(context, src.pkg)
         }
         list
     }
 
-    // 分类标签：小米超级岛；媒体分类单独可选。
-    // 官方模板适配全自动（后台建档+配对），不是用户可操作的选项——徽标与
-    // 「官方模板」筛选都不展示；用户可感知的只有内容类型（媒体/通话）。
     val filterTabs = remember {
         listOf("全部", "已启用", "媒体")
     }
@@ -520,8 +504,6 @@ internal fun SuperIslandSourcesSubPage(
                         )
                     } else {
                         filteredSources.forEach { src ->
-                            // 行摘要：内容类型（媒体/通话）+ 包名。官方模板适配
-                            // 全自动，不是用户可感知的信息，不展示徽标。
                             val summary = buildString {
                                 val category = categoryBadge(src.categories)
                                 if (category.isNotEmpty()) append(category).append(" · ")
@@ -568,7 +550,6 @@ private fun DndSyncSubTab(
 
     val refreshLocal: () -> Unit = {
         dndMode = SourceSettings.getDndMode(context)
-        // 手机→手表方向不再支持：历史配置里带该位的自动纠偏到手表→手机。
         if (dndMode == SourceSettings.DND_PHONE_TO_WATCH
             || dndMode == SourceSettings.DND_BIDIRECTIONAL
         ) {
@@ -582,7 +563,6 @@ private fun DndSyncSubTab(
         lastTime = SourceSettings.getLastDndSyncTime(context)
         lastState = SourceSettings.getLastDndSyncState(context)
         status = SourceSettings.getDndStatus(context)
-        // Provider 不可达时记录落在宿主侧文件里，Root 读回来展示。
         if (lastTime <= 0L) {
             scope.launch {
                 val record = ConfigStore.readDndRecord(context)
@@ -802,12 +782,6 @@ private fun DndSyncSubTab(
     }
 }
 
-/**
- * 勿扰穿透应用选择器。
- *
- * 用 Dialog 承载而不是内嵌展开，因为宿主页面本身是 LazyColumn，
- * 嵌套一个可滚动的 LazyColumn 会触发无限高度约束。
- */
 @Composable
 private fun DndPassPickerDialog(
     selected: Set<String>,
@@ -871,10 +845,6 @@ private fun DndPassPickerDialog(
     }
 }
 
-/**
- * 内容类型徽标：媒体/通话。发现渠道（自动发现/系统登记）不再展示——
- * 名单准入本身已保证列表里都是有官方模板的应用，渠道信息没有用户价值。
- */
 private fun categoryBadge(categories: Int): String {
     val parts = mutableListOf<String>()
     if ((categories and SourceSettings.MEDIA) != 0) parts.add("媒体")
@@ -920,12 +890,6 @@ internal fun openNotificationListenerSettings(context: Context) {
     }
 }
 
-/**
- * 电量双向提醒 + 入睡联动设置。
- *
- * 提醒与入睡联动都在华为健康 :PhoneService 内生效，这里只写配置，
- * 由 SourceSettings Provider 下发给宿主进程。
- */
 @Composable
 private fun BatterySleepSubTab(
     scrollModifier: Modifier,
@@ -945,7 +909,6 @@ private fun BatterySleepSubTab(
     var wakeOff by remember { mutableStateOf(SourceSettings.isSleepDndOffOnWake(context)) }
     var pauseMedia by remember { mutableStateOf(SourceSettings.isSleepPauseMedia(context)) }
 
-    // 选阈值弹窗：一次只调一项，预设值一点即定。
     var picker by remember { mutableStateOf<ThresholdPicker?>(null) }
 
     LazyColumn(
@@ -1172,7 +1135,6 @@ private fun ThresholdPickerDialog(
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    // 独立 Dialog 窗口：布局内浮层会被排到 LazyColumn 下方，滚出屏幕外。
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)

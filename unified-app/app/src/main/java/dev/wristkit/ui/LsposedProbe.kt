@@ -31,18 +31,12 @@ data class LsposedCheckResult(
         get() = state == LsposedState.ACTIVE || (moduleEnabled && scopedHealth)
 }
 
-/**
- * Directly modeled on HomeDocks (`com.miui.home.docks.core.Lsposed`):
- * Stages LSPosed's SQLite `modules_config.db` (+ `-wal` / `-shm`) via Root into app cache,
- * verifies SQLite magic header, and queries `modules` & `scope` tables to accurately guide users.
- */
 object LsposedProbe {
     private const val MODULE_PKG = "dev.wristkit"
     private const val SCOPE_HEALTH = "com.huawei.health"
     private const val SCOPE_NOTIFICATION = "com.miui.notification"
     private const val SCOPE_CALENDAR = "com.android.calendar"
 
-    /** 系统时钟作用域（小米系）。 */
     private val CLOCK_SCOPES = setOf("com.android.deskclock")
 
     private val CANDIDATE_DBS = listOf(
@@ -58,13 +52,10 @@ object LsposedProbe {
         runRootBytes: (String) -> ByteArray?,
         runRootText: (String) -> String?
     ): LsposedCheckResult {
-        // 主路径：挂载自证（无 Root）。每个被本模块 hook 的进程都注册了
-        // ScopeSelfCheck 应答器，收到应答 = 该作用域确实挂载，比读配置库更硬。
         val pingHealth = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_HEALTH)
         val pingNotif = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_NOTIFICATION)
         val pingClock = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, CLOCK_SCOPES.first())
         val pingCalendar = dev.wristkit.wristlive.ScopeSelfCheck.queryBlocking(context, SCOPE_CALENDAR)
-        // 与 Root 读库取并集：自证瞬时失败（进程刚重启、应答器还没挂上）时不误报。
         var dbHealth = false
         var dbNotif = false
         var dbClock = false
@@ -124,7 +115,6 @@ object LsposedProbe {
             )
         }
 
-        // 补充路径：自证没通时用 Root 读 LSPosed 配置库，区分「模块没启用」和「没勾作用域」。
         if (!rootAvailable) {
             return LsposedCheckResult(
                 state = LsposedState.NO_ROOT,
@@ -213,7 +203,6 @@ object LsposedProbe {
 
     private fun queryWithFallback(dbFile: File, walFile: File, shmFile: File, userId: Int): LsposedCheckResult {
         runCatching { return querySqlite(dbFile, userId) }
-        // Fallback just like HomeDocks:带 WAL 打不开时移除 WAL 重试主文件
         walFile.delete()
         shmFile.delete()
         return querySqlite(dbFile, userId)
@@ -307,7 +296,6 @@ object LsposedProbe {
             }
 
             val hasHealth = scopedApps.contains(SCOPE_HEALTH)
-            // 来源采集作用域：小米超级岛查「通知管理」（com.miui.notification）。
             val hasNotif = scopedApps.contains(SCOPE_NOTIFICATION)
             val sourceScopeName = "通知管理"
             val hasClock = CLOCK_SCOPES.any { scopedApps.contains(it) }

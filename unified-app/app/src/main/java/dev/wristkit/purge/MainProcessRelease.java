@@ -15,15 +15,9 @@ import java.lang.reflect.Method;
 import dev.wristkit.LinkageDiagnostics;
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * 「释放闲置主进程」（移植自 HyperWatchLink HealthMainProcessRelease，保守简化）：
- * 主进程空闲（无前台/已启动服务、无活跃 UI）超过闲置窗口后自行退出；
- * :PhoneService / :DaemonService 永远保留（手表同步与通知监听的命脉）。
- */
 public final class MainProcessRelease {
     private static final String TAG = "FitMainRelease";
     private static final String HOST = "com.huawei.health";
-    /** 闲置窗口：5 分钟（HyperWatchLink 的 IDLE_MILLIS 量级）。 */
     private static final long IDLE_MILLIS = 5 * 60_000L;
     private static final long CHECK_MILLIS = 60_000L;
 

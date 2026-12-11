@@ -35,7 +35,6 @@ public final class CalendarAlarmBridge {
     public static void installCalendar(XposedInterface framework, ClassLoader loader)
             throws ReflectiveOperationException {
         if (Build.VERSION.SDK_INT < 34) return;
-        // Xiaomi Calendar 18.0.2.0 starts and stops its alarm separately from normal reminders.
         Class<?> klaxon = Class.forName("u1.b", false, loader);
         Method play;
         Method stop;
@@ -43,7 +42,6 @@ public final class CalendarAlarmBridge {
             play = klaxon.getDeclaredMethod("k", Context.class, MediaPlayer.class);
             stop = klaxon.getDeclaredMethod("m");
         } catch (NoSuchMethodException missing) {
-            // 诊断里要能看出是哪个签名没对上（日历小版本改混淆名）。
             throw new ReflectiveOperationException(
                     "klaxon anchor mismatch in " + klaxon.getName()
                             + " (want k(Context,MediaPlayer)+m())", missing);
@@ -85,10 +83,6 @@ public final class CalendarAlarmBridge {
                 send(1);
             }
 
-            /**
-             * 手表上的「关闭 / 延后」回传到日历进程后在这里落地。日历没有独立的
-             * 延后 API，两个动作都以停响（stop 钩子会顺带发 close）收尾。
-             */
             void applyWatchAction(int operation) {
                 if (opened == null || (operation != 3 && operation != 4)) return;
                 Object klaxonInstance = activeKlaxon;
@@ -110,7 +104,6 @@ public final class CalendarAlarmBridge {
                 if (replyReceiver != null) return;
                 replyReceiver = new BroadcastReceiver() {
                     @Override public void onReceive(Context receiverContext, Intent intent) {
-                        // 只认华为健康回传的手表动作（shareIdentity 可得发送方）。
                         if (getSentFromUid() < 10_000 || !HOST.equals(getSentFromPackage())) return;
                         Intent current = opened;
                         if (current == null) return;

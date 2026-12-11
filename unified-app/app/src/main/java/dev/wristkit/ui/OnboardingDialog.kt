@@ -25,10 +25,6 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/**
- * Centered Miuix onboarding & self-check dialog modeled on WristMirror's
- * `IntroductionDialog` + `CenteredIntroductionHost` and HomeDocks' status banners.
- */
 @Composable
 internal fun OnboardingCheckDialog(
     showState: MutableState<Boolean>,
@@ -81,7 +77,6 @@ internal fun OnboardingCheckDialog(
             )
 
             if (!state.inProcessMode) {
-                // 来源采集作用域随平台改名：小米=通知管理，ColorOS=系统界面。
                 val sourceScopeName = if (PlatformProfile.hasSourceCatalog()) "通知管理" else "系统界面"
                 val scopeDetail = if (lsp.isCoreReady) {
                     buildString {
@@ -162,7 +157,6 @@ internal fun OnboardingCheckDialog(
                     }
                 )
 
-                // 勿扰联动仅小米系提供。
                 if (PlatformProfile.supportsDndLinkage()) {
                     val dndAndNotifOk = state.dndPolicyGranted
                     HomeDocksBanner(

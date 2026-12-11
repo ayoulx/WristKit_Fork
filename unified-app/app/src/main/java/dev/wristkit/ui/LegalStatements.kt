@@ -1,6 +1,5 @@
 package dev.wristkit.ui
 
-/** Offline declarations; mirrored in docs/. */
 internal object LegalStatements {
     val sections = linkedMapOf(
         "用户协议" to """更新日期：2026-11-29

@@ -12,8 +12,6 @@ final class WeightPageTrim {
     private static final String INSTANCE = "com.huawei.health.h5pro.vengine.H5ProInstance";
     private static final String PACKAGE = "com.huawei.health.h5.weight";
 
-    // CSS follows async inserts, tab switches and removals without a timer or a
-    // MutationObserver. Matching ancestors are restricted to the weight day tab.
     private static final String SCRIPT = "(function(){"
             + "if(document.getElementById('codex-weight-trim-css'))return 'already';"
             + "if(!document.head||!CSS.supports('selector(:has(*))'))return 'unavailable';"

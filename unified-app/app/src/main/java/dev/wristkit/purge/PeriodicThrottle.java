@@ -18,14 +18,6 @@ import java.util.concurrent.TimeUnit;
 import dev.wristkit.LinkageDiagnostics;
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * 「精简后台周期任务」（移植自 HyperWatchLink HealthPurificationScheduling +
- * HealthPurificationPolicy 的 worker 门控，宿主基线 17.0.10.330）。
- *
- * <p>暂停手机计步与闲置小组件刷新任务，云同步/账号刷新间隔可调；
- * 手表同步（:PhoneService 的收发）不在暂停范围。小部件占用判定用
- * AppWidgetManager 静态检查（无实例 = 闲置），未判定为闲置的一律放行。</p>
- */
 public final class PeriodicThrottle {
     private static final String TAG = "FitPeriodicThrottle";
 
@@ -47,10 +39,8 @@ public final class PeriodicThrottle {
                 "com.huawei.health.ui.widget.DrinkWaterWidgetProvider");
     }
 
-    /** 预制的「成功」Future：跳过 worker 时原样返回，WorkManager 不会重试。 */
     private static volatile Object successfulWork;
 
-    /** 小部件占用缓存（60 秒）：provider 无实例 = 闲置。 */
     private static volatile long unusedAt;
     private static volatile Set<String> unusedWidgets = Set.of();
 
@@ -109,7 +99,6 @@ public final class PeriodicThrottle {
                         return chain.proceed(args);
                     });
         });
-        // 计步与闲置小任务的初始化：throttle 开启时直接吞掉。
         attempt(framework, "STEP_WORK_INIT", () -> suppress(framework, loader,
                 STEP_MANAGER, "a", () -> PurgeBridge.config(context).throttlePeriodic));
         attempt(framework, "STEP_ALARM", () -> {
@@ -125,7 +114,6 @@ public final class PeriodicThrottle {
         attempt(framework, "SPORT_REMINDER", () -> suppress(framework, loader,
                 "com.huawei.health.threeCircle.remind.receiver.SportRemindReceiver", "onReceive",
                 () -> PurgeBridge.config(context).throttlePeriodic));
-        // 小部件刷新任务的初始化入口。
         installWidgetInit(framework, loader, context,
                 "com.huawei.health.ui.notification.utils.MenstrualWidgetWorkManager", "e");
         installWidgetInit(framework, loader, context,
@@ -149,7 +137,6 @@ public final class PeriodicThrottle {
         boolean on();
     }
 
-    /** 方法级抑制：条件成立返回类型默认值，否则照常执行。 */
     private static void suppress(XposedInterface framework, ClassLoader loader,
                                  String className, String methodName, Cond cond) throws Throwable {
         Class<?> type = Class.forName(className, false, loader);
@@ -190,7 +177,6 @@ public final class PeriodicThrottle {
         }
     }
 
-    /** worker 跳过门控（移植 HealthPurificationPolicy.skipWorker；小部件闲置静态判定）。 */
     private static boolean skipWorker(String worker, PurgeConfig config, Context context) {
         if (LOG_WORKER.equals(worker)) return config.disableTelemetry;
         if (!config.throttlePeriodic) return false;

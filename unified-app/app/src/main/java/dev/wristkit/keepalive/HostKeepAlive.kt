@@ -10,21 +10,12 @@ import dev.wristkit.LinkageDiagnostics
 import dev.wristkit.wristlive.SourceSettings
 import java.util.concurrent.TimeUnit
 
-/**
- * 宿主整包保活（应用侧，Root 拉起）。
- *
- * <p>模块内的 KeepAliveBridge 在 :DaemonService 内守护 :PhoneService；但用户划掉
- * 后台卡片时整个包会被系统杀掉，连 :DaemonService 一起——那时只有应用侧能救。
- * 这里用 AlarmManager 每 5 分钟检查一次（含 doze 放行），宿主进程没了就用 Root
- * 拉起 PhoneService（失败再退到前台服务/启动器，两级兜底）。</p>
- */
 object HostKeepAlive {
     private const val ACTION = "dev.wristkit.HOST_KEEPALIVE"
     private const val INTERVAL_MS = 5 * 60_000L
     private const val HOST = "com.huawei.health"
     private const val PHONE_SERVICE = "com.huawei.health/com.huawei.hwservicesmgr.PhoneService"
 
-    /** 在应用启动/开关变化时调用：按开关布置或撤掉闹钟。 */
     fun schedule(context: Context) {
         val manager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = pendingIntent(context)
@@ -36,7 +27,6 @@ object HostKeepAlive {
             manager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
                 SystemClock.elapsedRealtime() + INTERVAL_MS, pi)
         } catch (_: SecurityException) {
-            // 个别 ROM 限制精确闹钟；退到普通闹钟。
             manager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP,
                 SystemClock.elapsedRealtime() + INTERVAL_MS, pi)
         }
@@ -48,7 +38,6 @@ object HostKeepAlive {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-    /** 系统闹钟接收器：检查宿主 → 必要时 Root 拉起 → 重新布置下一次。 */
     class AlarmReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!SourceSettings.isKeepalive(context)) return
@@ -68,13 +57,11 @@ object HostKeepAlive {
 
     private fun checkAndRevive(context: Context) {
         if (hostAlive()) return
-        // 一级：拉起 :PhoneService（联动命脉）。
         val started = runRoot("am startservice -n $PHONE_SERVICE")
         if (waitAlive()) {
             LinkageDiagnostics.mark("KEEPALIVE_APP_REVIVED")
             return
         }
-        // 二级：前台服务方式（部分 ROM 拒绝普通 startservice）。
         val foreground = runRoot("am start-foreground-service -n $PHONE_SERVICE")
         if (waitAlive()) {
             LinkageDiagnostics.mark("KEEPALIVE_APP_REVIVED_FG")
@@ -94,7 +81,6 @@ object HostKeepAlive {
         return false
     }
 
-    /** 同步 Root 执行（后台线程使用）。 */
     private fun runRoot(command: String): String? {
         return try {
             val process = ProcessBuilder("su", "-c", command)

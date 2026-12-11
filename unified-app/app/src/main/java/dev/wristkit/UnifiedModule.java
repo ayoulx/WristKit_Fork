@@ -34,7 +34,6 @@ public final class UnifiedModule extends XposedModule {
     @Override
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         String pkg = param.getPackageName();
-        // 挂载自证应答器：模块界面靠它无 Root 验证作用域（ScopeSelfCheck）。
         if (param.isFirstPackage()) {
             dev.wristkit.wristlive.ScopeSelfCheck.install(pkg);
         }
@@ -65,7 +64,6 @@ public final class UnifiedModule extends XposedModule {
             }
             dndSync.onPackageReady(param);
         }
-        // 手表状态 / 电量双向提醒 / 入睡联动：统一在 :PhoneService 内安装（设备通道所在进程）。
         if (DetailTrimModule.HOST.equals(pkg) && PHONE_SERVICE.equals(processName)
                 && param.isFirstPackage() && PlatformProfile.isSupported()
                 && !linkExtrasStarted) {
@@ -73,11 +71,9 @@ public final class UnifiedModule extends XposedModule {
             startLinkExtras(param);
         }
         if (DetailTrimModule.HOST.equals(pkg) && param.isFirstPackage()) {
-            // 运动健康净化（进程/任务）：默认全关，钩子先行、开关在回调里判定。
             dev.wristkit.purge.PurgeBridge.install(this, null, param.getClassLoader(), processName);
             if (DetailTrimModule.HOST.equals(processName)) startNativeEngine(param);
             if (!PHONE_SERVICE.equals(processName)) return;
-            // 闹钟／日历联动仅小米系提供；OPPO 系实测无法可靠捕获响铃，已整体移除。
             if (!PlatformProfile.supportsAlarmLinkage()) return;
             if (isWatchLinkEnabled()) {
                 startWatchLink(param);
@@ -87,7 +83,6 @@ public final class UnifiedModule extends XposedModule {
             }
             return;
         }
-        // 系统时钟桥仅小米系安装（私有类直调）。
         if (PlatformProfile.supportsAlarmLinkage()
                 && PlatformProfile.isSystemClockPackage(pkg) && param.isFirstPackage()) {
             startWatchLink(param);
@@ -134,10 +129,6 @@ public final class UnifiedModule extends XposedModule {
         }
     }
 
-    /**
-     * 手表状态采集 / 电量双向提醒 / 入睡联动。
-     * 钩子先装（不等 Context），接收器与提醒桥在 Application.onCreate 后就位。
-     */
     private void startLinkExtras(XposedModuleInterface.PackageReadyParam param) {
         ClassLoader loader = param.getClassLoader();
         try {

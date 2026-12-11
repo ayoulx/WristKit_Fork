@@ -946,9 +946,6 @@ object ConfigStore {
         loadViaRoot(context)
     }
 
-    /**
-     * Direct zero-Root file I/O when running inside com.huawei.health (LSPatch or In-App Miuix host).
-     */
     private fun loadInProcess(hostCtx: Context): UnifiedConfigState {
         val trimFile = File(hostCtx.noBackupFilesDir, "huawei_trim/config.json")
         val detailFile = File(File(hostCtx.dataDir, "shared_prefs"), "codex_health_detail_trim.xml")
@@ -966,7 +963,6 @@ object ConfigStore {
             }
         }
         val clockInstalled = runCatching {
-            // 系统时钟包名随厂商变化，交给平台档案按家族解析。
             hostCtx.packageManager.getPackageInfo(PlatformProfile.clockPackage(hostCtx), 0) != null
         }.getOrDefault(false)
 
@@ -986,7 +982,6 @@ object ConfigStore {
 
     private fun loadViaRoot(context: Context): UnifiedConfigState {
         val userId = android.os.Process.myUid() / 100000
-        // 系统时钟包名交给平台档案解析（小米 com.android.deskclock）。
         val clockPkg = PlatformProfile.clockPackage(context)
         val probeScript = """
             echo "UID:$(id -u)"
@@ -1210,7 +1205,6 @@ object ConfigStore {
             Process.killProcess(Process.myPid())
             return@withContext true to "正在重启运动健康…"
         }
-        // 只拉起 :PhoneService，不打开宿主界面；界面精简在用户自己打开时才生效。
         val before = readAutoRotate(context)
         val script = """
             P=${'$'}(pidof $HOST_PKG 2>/dev/null)
@@ -1244,7 +1238,6 @@ object ConfigStore {
         }
     }
 
-    /** 读系统自动旋转设置：1=开，0=关（方向锁定），-1=未知。 */
     fun readAutoRotate(context: Context): Int = runCatching {
         android.provider.Settings.System.getInt(
             context.contentResolver,
@@ -1252,7 +1245,6 @@ object ConfigStore {
         )
     }.getOrDefault(-1)
 
-    /** 重启前后的旋转读数落盘，诊断报告引用。 */
     private fun recordRotateWatch(context: Context, before: Int, after: Int) {
         runCatching {
             val dir = File(context.noBackupFilesDir, "huawei_trim")
@@ -1368,7 +1360,6 @@ object ConfigStore {
                     val tmp = File(dir, "codex_health_detail_trim.xml.tmp")
                     tmp.writeText(detailXml, Charsets.UTF_8)
                     tmp.renameTo(File(dir, "codex_health_detail_trim.xml"))
-                    // Also mirror into live SharedPreferences so in-process reads match immediately
                     val sp = context.getSharedPreferences("codex_health_detail_trim", Context.MODE_PRIVATE)
                     val editor = sp.edit()
                     parseSharedPrefsXml(detailXml).forEach { (k, v) -> editor.putBoolean(k, v) }
@@ -1465,11 +1456,6 @@ object ConfigStore {
         runRoot("am force-stop com.android.deskclock") != null
     }
 
-    /**
-     * 读宿主侧的勿扰联动记录（兜底握手写在宿主 no_backup 下）。
-     * Provider 可达时记录走应用 prefs；不可达时界面用这条 Root 读路径展示。
-     * 返回 (direction, time, state)，无记录返回 null。
-     */
     suspend fun readDndRecord(context: Context): Triple<String, Long, Int>? = withContext(Dispatchers.IO) {
         val raw = runRoot("cat /data/data/com.huawei.health/no_backup/huawei_trim/dnd_record.json 2>/dev/null")
             ?: return@withContext null
@@ -1481,7 +1467,6 @@ object ConfigStore {
         }
     }
 
-    /** 勿扰联动记录历史（新在前，最多 20 条；兼容旧单对象格式）。 */
     suspend fun readDndRecordHistory(context: Context): List<Triple<String, Long, Int>> =
         withContext(Dispatchers.IO) {
             val raw = runRoot("cat /data/data/com.huawei.health/no_backup/huawei_trim/dnd_record.json 2>/dev/null")
@@ -1505,11 +1490,6 @@ object ConfigStore {
             }
         }
 
-    /**
-     * 清理运行日志：模块自身的 trace/diagnostic 日志直接删；
-     * 宿主（华为运动健康 / 时钟 / 通知管理）侧的日志走 root 删。
-     * 返回给用户看的摘要（"已清理…"），失败返回 null。
-     */
     suspend fun clearLogs(context: Context): String? = withContext(Dispatchers.IO) {
         var count = 0
         var freed = 0L
@@ -1525,7 +1505,6 @@ object ConfigStore {
             sweep(context.filesDir)
         } catch (_: Throwable) {
         }
-        // 宿主各进程的 trace 与 diagnostic 日志（LinkageDiagnostics 写在宿主 no_backup 下）。
         val rootTargets = listOf(
             "/data/data/com.huawei.health/no_backup/huawei_trim",
             "/data/user_de/0/com.huawei.health/no_backup/huawei_trim",

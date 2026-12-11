@@ -33,7 +33,6 @@ final class NativeDetailRules {
     private static boolean checkingText;
 
     static void install(XposedInterface framework) {
-        // RecyclerView can attach a recycled row while scrolling without a root layout.
         try {
             Method attach = ViewGroup.class.getDeclaredMethod("attachViewToParent",
                     View.class, int.class, ViewGroup.LayoutParams.class);
@@ -46,7 +45,6 @@ final class NativeDetailRules {
         } catch (ReflectiveOperationException e) {
             Log.w(DetailTrimModule.TAG, "Row attach hook unavailable", e);
         }
-        // Some card headers are bound to an existing TextView without changing its size.
         try {
             Method setText = TextView.class.getDeclaredMethod("setText", CharSequence.class,
                     TextView.BufferType.class, boolean.class, int.class);
@@ -112,9 +110,6 @@ final class NativeDetailRules {
     }
 
     static Page pageFor(String activity) {
-        // MainActivity is intentionally excluded so ACTIVE stays completely empty during
-        // 99% of app usage (Home / Sport / Device / Mine), avoiding any DecorView listeners
-        // or TextView.setText / attachViewToParent checks on MainActivity!
         if (activity == null || activity.endsWith(".MainActivity")) return null;
         switch (activity) {
             case "com.huawei.ui.main.stories.fitness.activity.active.KnitActiveRecordActivity":
@@ -249,7 +244,6 @@ final class NativeDetailRules {
                 changed |= state.hide(target, isDetailListItem(target));
             }
             targets.clear();
-            // Never defer frames on MainActivity (HOME / Device ArkUI tab) to prevent black-box flashes.
             boolean defer = page != Page.HOME && changed && !waitingForLayout;
             waitingForLayout = defer;
             return !defer;

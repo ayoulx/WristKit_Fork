@@ -49,7 +49,6 @@ private class GlassTabs(context: Context, val pages: List<Int>) : FrameLayout(co
 
     init {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        // A direction-independent physical track matches the upstream view's x-coordinate math.
         bar.layoutDirection = View.LAYOUT_DIRECTION_LTR
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         val inset = dp(ITEM_PADDING_DP)

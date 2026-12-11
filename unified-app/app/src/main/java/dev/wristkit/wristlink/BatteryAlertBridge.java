@@ -24,19 +24,6 @@ import dev.wristkit.LinkageDiagnostics;
 import dev.wristkit.wristlive.SourceSettings;
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * 充电 / 电量双向提醒（移植自 HyperWatchLink {@code HealthBatteryAlertBridge}，小米系裁剪版）。
- *
- * <ul>
- *   <li>手机→手表：监听 {@code ACTION_BATTERY_CHANGED}，触发「手机已充满 / 手机电量较低」
- *       时经健康自带的 {@code IntegratedServicesReceiver} 推一张手表通知。</li>
- *   <li>手表→手机：订阅 {@link WatchStatusBridge} 的状态快照，触发「手表电量较低 / 充到阈值」
- *       时在手机本地发通知（走健康的通知权限，独立通道）。</li>
- * </ul>
- *
- * <p>全部事件驱动，零轮询、零定时器（100% 涓流判满的 20 秒持续判定除外，它只在
- * 已观察到 100% 时排一次一次性检查）。</p>
- */
 public final class BatteryAlertBridge {
     static final String TAG = "FitBatteryAlert";
     private static final String ACTION_NOTIFICATION_PUSH = "com.huawei.bone.ACTION_NOTIFICATION_PUSH";
@@ -69,7 +56,6 @@ public final class BatteryAlertBridge {
         return INSTANCE;
     }
 
-    /** 由 {@code UnifiedModule} 在 :PhoneService 调用（Application.onCreate 之后）。 */
     public void onContext(XposedInterface framework, Context context, ClassLoader loader) {
         if (installed) return;
         installed = true;
@@ -81,8 +67,6 @@ public final class BatteryAlertBridge {
         LinkageDiagnostics.mark("BATTERY_ALERT_READY");
         Log.i(TAG, "Battery alert bridge ready");
     }
-
-    // —— 手机侧 ——
 
     private void registerPhoneBatteryReceiver() {
         try {
@@ -117,7 +101,6 @@ public final class BatteryAlertBridge {
                 config.getBoolean("phone_low_enabled", true),
                 config.getInt("phone_low_threshold", BatteryAlertPolicy.DEFAULT_LOW_THRESHOLD));
         if (alert == null) {
-            // 100% 且仍在充电（涓流）：20 秒后复查是否转为真正满电。
             if (percent >= 100 && status == BatteryManager.BATTERY_STATUS_CHARGING) {
                 main.removeCallbacks(sustainCheck);
                 main.postDelayed(sustainCheck, FULL_SUSTAIN_CHECK_MS);
@@ -175,8 +158,6 @@ public final class BatteryAlertBridge {
         }
     }
 
-    // —— 手表侧 ——
-
     private void onWatchStatus(WatchStatusBridge.HostStatus status) {
         if (!installed || app == null) return;
         Bundle config = hostConfig();
@@ -193,10 +174,6 @@ public final class BatteryAlertBridge {
         }
     }
 
-    /**
-     * 手表侧提醒在手机本地发通知。通知归宿主（华为运动健康）所有——
-     * 与 HyperWatchLink 相同，腕刻在健康进程内没有自己的通知身份。
-     */
     private void postWatchAlertNotification(BatteryAlertPolicy.WatchAlert alert, String watchName) {
         try {
             if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -241,8 +218,6 @@ public final class BatteryAlertBridge {
         }
     }
 
-    // —— 合成推送：走健康自带的通知上行通道 ——
-
     private void installIntegratedReceiverHook(XposedInterface framework) {
         try {
             Class<?> receiver = Class.forName(INTEGRATED_RECEIVER, false, loader);
@@ -270,10 +245,6 @@ public final class BatteryAlertBridge {
         }
     }
 
-    /**
-     * 派发合成的手表通知：优先用捕获到的存活接收器实例直调，
-     * 其次 new 一个 {@code IntegratedServicesReceiver(Context)} 兜底。
-     */
     private boolean dispatchSyntheticWatchNotification(Intent push) {
         Method onReceive = integratedOnReceive;
         if (onReceive == null || app == null) return false;
@@ -296,8 +267,6 @@ public final class BatteryAlertBridge {
             return false;
         }
     }
-
-    // —— 配置读取（跨进程，走 SourceSettings Provider，不可达时有广播快照兜底）——
 
     private Bundle hostConfig() {
         try {

@@ -16,12 +16,6 @@ import java.util.concurrent.TimeUnit;
 import dev.wristkit.LinkageDiagnostics;
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * 「退后台彻底净化」（移植自 HyperWatchLink HealthTaskRemovalRelease，保守简化：
- * 去掉 WorkManager 停让/计划暂停联动，保留前台、核心进程、UI 重要性三道安全闸）。
- *
- * <p>宿主基线 17.0.10.330：{@code com.huawei.hwservicesmgr.PhoneService.onTaskRemoved(Intent)}。</p>
- */
 public final class TaskRemovalRelease {
     private static final String TAG = "FitTaskRelease";
     private static final String HOST = "com.huawei.health";
@@ -64,14 +58,12 @@ public final class TaskRemovalRelease {
                 if (!config.releaseOnTaskRemoved) return;
                 ActivityManager manager = context.getSystemService(ActivityManager.class);
                 if (manager == null) return;
-                // 安全闸：有任何前台/可见 UI 时不清理。
                 var running = manager.getRunningAppProcesses();
                 if (running == null) return;
                 for (var info : running) {
                     if (info.pid == Process.myPid()) continue;
                     if (hasUiImportance(info.importance, info.importanceReasonCode)) return;
                 }
-                // 先清非核心辅助进程的服务，再清进程；:PhoneService/:DaemonService 永不杀。
                 var services = manager.getRunningServices(Integer.MAX_VALUE);
                 if (services != null) {
                     for (var service : services) {
@@ -96,7 +88,6 @@ public final class TaskRemovalRelease {
                     }
                 }
                 LinkageDiagnostics.mark("PURGE_TASK_REMOVED count=" + killed);
-                // 自己（:PhoneService）不属于清理对象：切后台不自杀，保持监听。
             } catch (RuntimeException error) {
                 LinkageDiagnostics.failure("PURGE_TASK_RELEASE", error);
             }

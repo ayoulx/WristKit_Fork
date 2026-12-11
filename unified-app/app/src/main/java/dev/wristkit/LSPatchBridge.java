@@ -24,10 +24,6 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModuleInterface;
 
-/**
- * Dual-engine compatibility bridge allowing the module to run seamlessly inside
- * LSPatch (Integrated / Local non-root APK patching) as well as legacy Xposed API 82-93.
- */
 public final class LSPatchBridge implements IXposedHookZygoteInit, IXposedHookLoadPackage {
     private static volatile String modulePath = "";
 

@@ -9,55 +9,10 @@ import java.util.Set;
 
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * LSPatch 内置打包（重签名）场景下的“自毁校验”修复层。
- *
- * <p>背景：华为运动健康在 {@code com.huawei.hwcommonmodel.security.SecurityChecker#b()Z}
- * 中对自身安装包做完整性与签名校验。该方法返回 {@code true} 表示“当前 App 不可信”，
- * 共有 4 处调用点，全部为同一模式：
- * <pre>
- *   if (SecurityChecker.b()) { ReleaseLogUtil.c(TAG, "App is error"); System.exit(0); }
- * </pre>
- * 调用点分别位于：
- * <ul>
- *   <li>{@code com.huawei.health.interactor.MainInteractors#a()V}（登录主交互，启动即触发）</li>
- *   <li>{@code com.huawei.ui.homehealth.device.DeviceFragment#c()V}</li>
- *   <li>{@code com.huawei.ui.homehealth.device.NewDeviceFragment#d()V}</li>
- *   <li>{@code com.huawei.ui.main.stories.userprofile.activity.PersonalCenterFragment#e()V}</li>
- * </ul>
- *
- * <p>校验逻辑（classes10.dex 反编译还原）：
- * <pre>
- *   if (!pathLooksInstalled(getPackageResourcePath())) { log("apkPath is error"); return true; }
- *   String sig = signatureOf(sourceDir);
- *   if (sig == null || !sig.startsWith("B92825C2BD") || !sig.endsWith("F4D3F00F05")) {
- *       log("wrong App: java"); return true;
- *   }
- *   ...
- * </pre>
- * LSPatch 内置模式下宿主 APK 被重打包并解压到
- * {@code /data/user/0/com.huawei.health/cache/lspatch/origin/*.apk} 运行，
- * 因此 {@code getPackageResourcePath()} 一定不是 {@code /data/app/...}，
- * 校验必然判为异常 → {@code System.exit(0)}，表现为“打开即闪退”。
- *
- * <p>修复策略（不修改宿主 dex、不落盘、零权限）：
- * <ol>
- *   <li>把 {@code SecurityChecker} 上所有「无参 + 返回 boolean + public static」的判定方法
- *       统一替换为 {@code false}（= 未发现异常），从而让 4 处自毁分支永不进入。</li>
- *   <li>作为兜底，拦截 {@code System.exit} / {@code Runtime.exit} / {@code Runtime.halt} /
- *       {@code Process.killProcess}，仅当调用栈中出现上述 4 个自毁类时才吞掉调用，
- *       其余正常退出流程（用户主动退出、系统回收）不受影响。</li>
- * </ol>
- *
- * <p>注意：本修复只解决“自毁闪退”。华为账号登录失败是另一条链路
- * （HMS Core 在独立进程中用服务器登记证书指纹校验调用方签名，重签名后必然 6003），
- * 详见 docs/技术文档.md 的「签名与登录」章节。
- */
 final class HostSecurityGuard {
     private static final String CHECKER_CLASS =
             "com.huawei.hwcommonmodel.security.SecurityChecker";
 
-    /** 触发 System.exit(0) 的自毁调用点，用于兜底拦截时做调用栈判别。 */
     private static final Set<String> TAMPER_CALLERS = new LinkedHashSet<>();
 
     static {
@@ -80,10 +35,6 @@ final class HostSecurityGuard {
         hookProcessExit(framework);
     }
 
-    /**
-     * 将 {@code SecurityChecker} 的布尔判定方法全部替换为 false。
-     * 用签名（无参 / boolean / static）而非固定方法名定位，避免混淆名跨版本漂移。
-     */
     private static void hookVerdicts(XposedInterface framework, ClassLoader loader) {
         Class<?> checker;
         try {
@@ -112,7 +63,6 @@ final class HostSecurityGuard {
         DiagLogger.logAndRecord("SecurityChecker 自毁判定已接管（" + hooked + " 个方法）");
     }
 
-    /** 兜底：仅拦截自毁路径上的进程退出调用。 */
     private static void hookProcessExit(XposedInterface framework) {
         hookExit(framework, System.class, "exit", int.class);
         hookExit(framework, Runtime.class, "exit", int.class);
@@ -138,7 +88,6 @@ final class HostSecurityGuard {
         }
     }
 
-    /** 当前调用栈是否来自自毁校验（登录主交互 / 设备页 / 我的页）。 */
     private static boolean invokedByTamperCheck() {
         StackTraceElement[] stack = new Throwable().getStackTrace();
         int limit = Math.min(stack.length, 24);

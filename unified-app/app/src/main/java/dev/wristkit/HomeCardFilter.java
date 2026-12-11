@@ -20,10 +20,6 @@ import java.util.Map;
 
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * Pure native 0ms Home ("今日") & Bottom Navigation Bar trimming with
- * cross-version signature fallbacks (zero OnPreDrawListener polling).
- */
 final class HomeCardFilter {
     private static final String HOME = "com.huawei.ui.homehealth.";
     private static final Map<String, String> CARD_SWITCHES = new HashMap<>();
@@ -461,7 +457,6 @@ final class HomeCardFilter {
             } catch (ClassNotFoundException ignored) {
             }
         }
-        // Unobfuscated anchor 1: TimeTickReceiver(DailyMomentManager)
         try {
             Class<?> receiver = Class.forName(
                     "com.huawei.health.functionsetcard.dailymoment.operation.TimeTickReceiver",
@@ -476,7 +471,6 @@ final class HomeCardFilter {
             }
         } catch (ReflectiveOperationException ignored) {
         }
-        // Unobfuscated anchor 2: FunctionSetViewAdapter field holding DailyMomentManager
         try {
             Class<?> fsa = Class.forName(
                     "com.huawei.health.functionsetcard.FunctionSetViewAdapter", false, loader);

@@ -17,17 +17,9 @@ import android.widget.RemoteViews;
 import dev.wristkit.R;
 import dev.wristkit.ui.MainActivity;
 
-/**
- * 桌面小组件：手表电量环（移植自 HyperWatchLink {@code WatchBatteryWidget}）。
- *
- * <p>腕刻不跑常驻后台，电量环显示的是最近一次读数 + 采样时刻；点按才发起一次
- * 查询。电量环位图按需绘制（{@code setImageViewBitmap}），不预生成 21 张桶图——
- * 读数精确到 1%，APK 也更小。</p>
- */
 public final class WatchBatteryWidget extends AppWidgetProvider {
     public static final String ACTION_REFRESH = "dev.wristkit.widget.REFRESH";
 
-    /** 电量环：低电转橙的阈值，与提醒策略默认值一致。 */
     static final int LOW_BATTERY_PERCENT = BatteryAlertPolicy.DEFAULT_LOW_THRESHOLD;
 
     @Override
@@ -51,7 +43,6 @@ public final class WatchBatteryWidget extends AppWidgetProvider {
                 buildViews(context, WatchStatusCache.read(context), false));
     }
 
-    /** 点按后：先画「读取中」，再发一次查询并重绘全部实例。 */
     static void refresh(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, WatchBatteryWidget.class));
@@ -66,7 +57,6 @@ public final class WatchBatteryWidget extends AppWidgetProvider {
                     : current;
             int[] live = manager.getAppWidgetIds(new ComponentName(context, WatchBatteryWidget.class));
             render(context, manager, live, next, false);
-            // 与磁贴共享缓存，顺手让磁贴重绘。
             WatchBatteryTileService.requestUpdate(context);
         });
     }
@@ -117,17 +107,12 @@ public final class WatchBatteryWidget extends AppWidgetProvider {
         views.setImageViewBitmap(R.id.widget_ring,
                 renderRing(context, level, snapshot.hasBattery() && !measuring));
 
-        // 本体点按刷新；表头点击打开应用。
         views.setOnClickPendingIntent(R.id.widget_root, refreshIntent(context));
         views.setOnClickPendingIntent(R.id.widget_watch_icon, openAppIntent(context));
         views.setOnClickPendingIntent(R.id.widget_name, openAppIntent(context));
         return views;
     }
 
-    /**
-     * 绘制电量环位图：灰底轨道 + 从正上方顺时针的彩色弧。
-     * {@code level < 0} 或未测量时只画轨道，绝不展示没测到的数值。
-     */
     static Bitmap renderRing(Context context, int level, boolean measured) {
         int sizePx = Math.max(24, Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, 52f, context.getResources().getDisplayMetrics())));
@@ -168,7 +153,6 @@ public final class WatchBatteryWidget extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    /** 缓存在别处更新后（例如设置页查过一次）重绘全部实例。 */
     public static void requestUpdate(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, WatchBatteryWidget.class));

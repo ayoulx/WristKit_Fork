@@ -29,11 +29,6 @@ import java.util.Set;
 
 import io.github.libxposed.api.XposedInterface;
 
-/**
- * Pure native 0ms Mine ("我的") page trimming with cross-version row & view fallbacks:
- * header, 4-card grid, domestic/overseas row lists with orphan divider cleanup,
- * marketing map filtering, and badge/red-dot suppression.
- */
 final class MinePageTrim {
     private static final String USERPROFILE = "com.huawei.ui.main.stories.userprofile.";
 
@@ -68,7 +63,6 @@ final class MinePageTrim {
         GRID_CARD_NAMES.put("AnnualFlagCardData", "hide.mine.annual_goal");
         GRID_CARD_NAMES.put("MyReportCardData", "hide.mine.reports");
 
-        // Exact string resource IDs ONLY for verified host 17.0.10.330
         RES_ID_SWITCHES.put(2130842124, "hide.mine.medals");
         RES_ID_SWITCHES.put(2130843099, "hide.mine.achievements");
         RES_ID_SWITCHES.put(2130842126, "hide.mine.data");
@@ -91,7 +85,6 @@ final class MinePageTrim {
         RES_ID_SWITCHES.put(2130837648, "hide.mine.update");
         RES_ID_SWITCHES.put(2130842026, "hide.mine.about");
 
-        // Version-independent resolved display text mapping
         ROW_TEXT_SWITCHES.put("我的勋章", "hide.mine.medals");
         ROW_TEXT_SWITCHES.put("勋章", "hide.mine.medals");
         ROW_TEXT_SWITCHES.put("我的成就", "hide.mine.achievements");
@@ -271,7 +264,6 @@ final class MinePageTrim {
             }
         }
 
-        // Cross-version structural discovery via PersonalCenterFragment fields
         try {
             Class<?> frag = Class.forName(USERPROFILE + "activity.PersonalCenterFragment", false, loader);
             for (Field f : frag.getDeclaredFields()) {
@@ -445,8 +437,6 @@ final class MinePageTrim {
             }
         }
 
-        // Unobfuscated PersonalCenterRecyclerViewAdapter#onBindViewHolder:
-        // handles badges, header elements, AND cross-version row collapsing fallback!
         try {
             Class<?> adapter = Class.forName(
                     USERPROFILE + "activity.PersonalCenterRecyclerViewAdapter", false, loader);

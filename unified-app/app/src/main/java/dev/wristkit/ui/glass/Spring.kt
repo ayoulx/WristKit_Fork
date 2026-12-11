@@ -1,23 +1,8 @@
-/*
- * Copyright (c) 2026 江上晚 (jiangshangwan) <liyd9745@gmail.com>
- * SPDX-License-Identifier: GPL-3.0-only
- * https://github.com/jiangshangwan/ClipboardFix
- * Modified for WristTrim on 2026-11-29: package relocation.
- */
 package dev.wristkit.ui.glass
 
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/**
- * 临界阻尼弹簧，等价于 Compose 的 spring(dampingRatio, stiffness, visibilityThreshold)。
- *
- * <p>参考项目（WeChat-LiquidGlass / HyperIsland / KernelSU）的液态玻璃动画全部由弹簧驱动
- * ——五条独立弹簧（位置、速度、按压、横向缩放、纵向缩放），而不是时长插值器。
- * 手感来自物理参数本身，所以这里照搬参数而不做近似。
- *
- * <p>半隐式欧拉积分；步长细分为 1/240s，保证刚度 1000 这一档也稳定。
- */
 class Spring(
     private val mDampingRatio: Float,
     private val mStiffness: Float,
@@ -50,7 +35,6 @@ class Spring(
         mRunning = false
     }
 
-    /** 推进 dt 秒；仍在运动返回 true。 */
     fun update(dt: Float): Boolean {
         if (!mRunning) return false
         var remaining = Math.min(dt, 0.064f)

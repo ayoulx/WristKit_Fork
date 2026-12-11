@@ -14,25 +14,13 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/**
- * 迷你 DEX 类名扫描器（零依赖）。
- *
- * <p>HyperWatchLink 用 dexlib2 全量解析来找「持有 BtProxySleepCallback 字段的管理类」，
- * 腕刻为了控制体积不引那个依赖。这里只解析 DEX 的 class_defs → 类名，
- * 按名字粗筛候选后由调用方做结构契约校验——能扛住混淆改名，体积成本为零。</p>
- */
 final class DexClassScanner {
     private static final String TAG = "FitDexScan";
-    /** 单个 APK 里最多解析的 dex 数与类数上限，防御性截断。 */
     private static final int MAX_DEX = 16;
     private static final int MAX_CLASSES = 200_000;
 
     private DexClassScanner() {}
 
-    /**
-     * 列出宿主 APK（base + splits）里所有类的描述符名（已转成 {@code a.b.C} 形式）。
-     * 解析失败的 dex 直接跳过；整个扫描失败返回空列表。
-     */
     static List<String> listClassNames(Context context) {
         List<String> out = new ArrayList<>();
         try {
@@ -53,7 +41,6 @@ final class DexClassScanner {
         return out;
     }
 
-    /** 名字符合关键词组合的候选（不区分大小写，全部关键词都要命中）。 */
     static List<String> filter(List<String> names, String... keywords) {
         List<String> out = new ArrayList<>();
         for (String name : names) {
@@ -100,7 +87,6 @@ final class DexClassScanner {
         }
     }
 
-    /** 解析 dex 的 class_defs，把类描述符（Lfoo/Bar;）转成 foo.Bar 加入 out。 */
     private static void parseDex(byte[] bytes, List<String> out) {
         if (bytes.length < 0x70) return;
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -130,7 +116,6 @@ final class DexClassScanner {
     private static String stringAt(ByteBuffer buf, byte[] bytes, int offsetRef) {
         long off = uint(buf, offsetRef);
         if (off < 0 || off >= bytes.length) return null;
-        // uleb128:utf16_size 之后是 MUTF-8 字节，以 0 结尾。
         int p = (int) off;
         while (p < bytes.length && (bytes[p] & 0x80) != 0) p++; // 跳过 uleb128 首部
         p++;

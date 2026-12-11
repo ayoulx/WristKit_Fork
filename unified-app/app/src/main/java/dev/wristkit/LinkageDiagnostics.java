@@ -17,7 +17,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import io.github.libxposed.api.XposedInterface;
 
-/** Process-local diagnostics. Callers supply only fixed event codes and optional exception types. */
 public final class LinkageDiagnostics {
     private static final int MAX_PENDING = 160;
     private static final int MAX_BYTES = 96 * 1024;
@@ -55,7 +54,6 @@ public final class LinkageDiagnostics {
         }
     }
 
-    /** 需要采集轨迹的进程：华为宿主、系统时钟（按家族）、系统日历与小米通知管理。 */
     private static boolean isTrackedProcess(String process) {
         if (process == null) return false;
         if ("com.huawei.health".equals(process)
@@ -77,10 +75,6 @@ public final class LinkageDiagnostics {
         record(code, "");
     }
 
-    /**
-     * 详细日志：带上下文文本的事件（方法名、载荷形态、扫描计数等）。
-     * 与 mark 同文件同格式，诊断时间线里直接可见。文本会去掉换行并截断。
-     */
     public static void detail(String code, String message) {
         String text = message == null ? "" : message.replace('\n', ' ').replace('\r', ' ').trim();
         if (text.length() > 240) text = text.substring(0, 240) + "…";
@@ -92,7 +86,6 @@ public final class LinkageDiagnostics {
         StackTraceElement[] stack = error.getStackTrace();
         if (stack.length > 0) {
             StackTraceElement frame = stack[0];
-            // Only take module source locations; third-party exception messages are never stored.
             if (frame.getClassName().startsWith("dev.wristkit.")) {
                 detail += " at=" + frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber();
             }
@@ -162,7 +155,6 @@ public final class LinkageDiagnostics {
         try (FileOutputStream output = new FileOutputStream(destination, true)) {
             output.write(bytes);
         }
-        // 总日志预算：本目录全部轨迹合计超过 5MB 就清最旧的（.prev 先清，再截断最大的现行文件）。
         if (++sweepCounter >= 24) {
             sweepCounter = 0;
             sweepDirectory(directory);
@@ -179,7 +171,6 @@ public final class LinkageDiagnostics {
         long total = 0;
         for (File log : logs) total += log.length();
         if (total <= budget) return;
-        // 先清 .prev（最旧的轮转副本），不够再截断最大的现行文件。
         for (File log : logs) {
             if (total <= budget) return;
             if (log.getName().endsWith(".prev")) {

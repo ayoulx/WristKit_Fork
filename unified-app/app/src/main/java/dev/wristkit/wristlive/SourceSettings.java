@@ -23,23 +23,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * Cross-process settings & IPC provider shared between the assistant UI,
- * com.miui.notification (Super Island catalog), and com.huawei.health
- * (Watch Live Window relay & Bidirectional/Unidirectional DND sync).
- */
 public final class SourceSettings extends ContentProvider {
     public static final Uri URI = Uri.parse("content://dev.wristkit.sources");
 
-    /**
-     * 配置推送广播。
-     *
-     * <p>宿主 {@code com.huawei.health} 的 targetSdk 是 35，受 Android 11+
-     * 包可见性限制，在 PackageManager 层可能解析不到本应用的 Provider
-     * （表现为 {@code Failed to find provider info}）。Provider 这条路作为
-     * 兜底，最可靠的配置下发是这条广播：界面侧每次改动主动推给宿主进程，
-     * 宿主在 {@code :DaemonService} 里动态注册接收器接住。
-     */
     public static final String ACTION_PUSH_CONFIG = "dev.wristkit.PUSH_CONFIG";
     public static final String EXTRA_CONFIG = "config";
 
@@ -50,7 +36,6 @@ public final class SourceSettings extends ContentProvider {
     public static final int FOCUS = 1;
     public static final int MEDIA = 2;
     public static final int CALL = 4;
-    /** 来源分组：运行中自动发现（小米焦点通知）。 */
     public static final int OBSERVED = 8;
 
     public static final int DND_OFF = 0;
@@ -62,19 +47,9 @@ public final class SourceSettings extends ContentProvider {
     private static final String KEY_LIVE_SYNC_ALL_FOCUS = "live.sync_all_focus";
     private static final String KEY_LIVE_SYNC_MEDIA = "live.sync_media";
     private static final String KEY_LIVE_SYNC_CALL = "live.sync_call";
-    /**
-     * 宽松来源模式：把「用户已勾选来源」的常驻通知也当作实况候选。
-     * 没有原生提升标记的旧版实况通知只能靠这条路径识别。
-     */
 
-    /**
-     * 实况窗模板类型。华为官方文档中 3 表示「进度可视化」模板，
-     * 1 表示基础文本模板。项目的进度参数一直写死为 1，
-     * 手表端是否按 1 渲染进度条需真机比对，故做成可切换。
-     */
     private static final String KEY_LIVE_PROGRESS_TEMPLATE = "live.progress_template";
 
-    /** 勿扰穿透名单：这些包名的通知在手机勿扰期间仍然推送到手表。 */
     private static final String KEY_DND_PASS_APPS = "dnd.pass_apps";
 
     private static final String KEY_DND_MODE = "dnd.mode";
@@ -87,15 +62,7 @@ public final class SourceSettings extends ContentProvider {
     private static final String KEY_DND_STATUS = "dnd.status";
     private static final String KEY_DND_REQUEST = "dnd.request";
 
-    /** Provider 不可达日志的限流时间戳（elapsedRealtime）。 */
     private static volatile long unreachableLoggedAt;
-    /**
-     * 宿主进程内的配置缓存：界面广播（{@link #ACTION_PUSH_CONFIG}）推来的完整快照。
-     *
-     * <p>宿主（targetSdk 35）受 Android 11+ 包可见性限制可能解析不到本应用的
-     * Provider（{@code Failed to find provider}）。此时 {@link #callHost} 用这份
-     * 缓存应答只读查询，保证勿扰 / 电量 / 入睡联动不会因通道不可用而整体失效。
-     */
     private static volatile Bundle pushedConfig;
     private int expectedWatch = -1;
     private int expectedPhone = -1;
@@ -107,7 +74,6 @@ public final class SourceSettings extends ContentProvider {
         return PlatformProfile.isSupported();
     }
 
-    /** 当前设备的厂商家族名，用于 UI 文案。 */
     public static String phoneFamilyLabel() {
         return PlatformProfile.familyLabel();
     }
@@ -122,34 +88,18 @@ public final class SourceSettings extends ContentProvider {
         publish(context);
     }
 
-    /**
-     * 通知宿主「配置变了」：本地观察者 + 广播推送。
-     *
-     * <p>广播是包可见性受限时唯一真正到达宿主进程的路径，见
-     * {@link #ACTION_PUSH_CONFIG} 的说明。
-     */
     private static void publish(Context context) {
         try {
             context.getContentResolver().notifyChange(LINKAGE_URI, null);
         } catch (RuntimeException ignored) {
-            // Provider 不可用时通知失败不影响广播。
         }
         pushConfig(context);
     }
 
-    /**
-     * 把完整配置打包后广播给 {@code com.huawei.health:DaemonService}。
-     *
-     * <p>宿主收到后写入进程内缓存，{@code XiaomiLiveRelay} 优先使用它，
-     * 不再依赖跨进程 Provider 是否可见。
-     */
-    /** 记录界面广播推来的配置快照（宿主各进程由 ACTION_PUSH_CONFIG 接收器调用）。 */
     public static void notePushedConfig(Context context, Bundle config) {
         if (config == null || config.isEmpty()) return;
         pushedConfig = new Bundle(config);
         if (context != null) cachedHostContext = context.getApplicationContext();
-        // 落盘到宿主自己的 prefs（各进程共享同一文件）：冷启动后、还没收到下一次
-        // 推送之前，answerFallback 就有数据可读，避免联动空窗。
         try {
             android.content.SharedPreferences cache = hostCache();
             if (cache == null) return;
@@ -168,12 +118,10 @@ public final class SourceSettings extends ContentProvider {
     }
 
     private static android.content.SharedPreferences hostCache() {
-        // 任何宿主进程都能读写：包内 SharedPreferences 文件跨进程共享同一份。
         Context app = cachedHostContext;
         return app == null ? null : app.getSharedPreferences("wristkit_host_cache", Context.MODE_PRIVATE);
     }
 
-    /** Provider 不可达时的宿主上下文缓存（callHost 顺手记录，供兜底持久化用）。 */
     private static volatile Context cachedHostContext;
 
     public static void pushConfig(Context context) {
@@ -186,7 +134,6 @@ public final class SourceSettings extends ContentProvider {
             config.putBoolean("syncCall", isSyncCall(context));
             config.putBoolean("probe", prefs(context).getBoolean("live.probe", false));
             config.putInt("progressTemplate", getProgressTemplate(context));
-            // 联动 / 电量 / 入睡配置随包下发：Provider 不可达时宿主侧按这份快照应答。
             config.putBoolean("linkageEnabled", isLinkageEnabled(context));
             config.putInt("dndMode", getDndMode(context));
             config.putLong("dndRequest", prefs(context).getLong(KEY_DND_REQUEST, 0));
@@ -203,7 +150,6 @@ public final class SourceSettings extends ContentProvider {
             config.putBoolean("sleep_dnd_on_sleep", isSleepDndOnSleep(context));
             config.putBoolean("sleep_dnd_off_on_wake", isSleepDndOffOnWake(context));
             config.putBoolean("sleep_pause_media", isSleepPauseMedia(context));
-            // 净化（purge.*）随包下发，宿主侧 answerFallback 用快照应答。
             config.putBoolean("purge.release_main", getPurgeSwitch(context, "purge.release_main"));
             config.putBoolean("purge.release_on_task_removed", getPurgeSwitch(context, "purge.release_on_task_removed"));
             config.putBoolean("purge.disable_monitors", getPurgeSwitch(context, "purge.disable_monitors"));
@@ -219,7 +165,6 @@ public final class SourceSettings extends ContentProvider {
             java.util.ArrayList<String> disabledPackages = new java.util.ArrayList<>();
             for (Map.Entry<String, Source> entry : list(context).entrySet()) {
                 if (!enabled(context, entry.getKey())) {
-                    // 显式关闭的单独收集：全部应用模式下它是「屏蔽例外」，宿主要按它拦截。
                     if (isExplicitlyDisabled(context, entry.getKey())) {
                         disabledPackages.add(entry.getKey());
                     }
@@ -241,14 +186,6 @@ public final class SourceSettings extends ContentProvider {
         }
     }
 
-    /**
-     * 把「勾选了、但不在系统来源清单里」的包补进启用列表。
-     *
-     * <p>{@link #list} 依赖小米焦点通知分组，可能漏掉实际在推卡的包。
-     * 只按 {@code list()} 生成 {@code enabledPackages}，推给宿主后会把漏掉的源
-     * 判成「未启用」，卡片被整体过滤。这里以 SharedPreferences 里的真实勾选状态
-     * 为准补齐——那正是 {@link #enabled} 读的地方。
-     */
     private static void appendMissingEnabled(Context context,
                                              java.util.List<String> packages,
                                              java.util.List<Integer> categories) {
@@ -261,18 +198,15 @@ public final class SourceSettings extends ContentProvider {
                 categories.add(0);
             }
         } catch (RuntimeException ignored) {
-            // 补齐失败不影响已收集到的启用项。
         }
     }
 
-    /** 粗判一个偏好键是不是包名（排除 live.* / dnd.* 这类设置项）。 */
     private static boolean looksLikePackage(String key) {
         if (key == null || key.startsWith("live.") || key.startsWith("dnd.")) return false;
         int first = key.indexOf('.');
         return first > 0 && key.indexOf('.', first + 1) > 0 && key.length() < 80;
     }
 
-    /** 与 {@link #appendMissingEnabled} 对称：把「显式关闭、但不在系统来源清单里」的包补进屏蔽列表。 */
     private static void appendMissingDisabled(Context context, java.util.List<String> packages) {
         try {
             for (Map.Entry<String, ?> entry : prefs(context).getAll().entrySet()) {
@@ -282,7 +216,6 @@ public final class SourceSettings extends ContentProvider {
                 packages.add(key);
             }
         } catch (RuntimeException ignored) {
-            // 补齐失败不影响已收集到的屏蔽项。
         }
     }
 
@@ -295,27 +228,13 @@ public final class SourceSettings extends ContentProvider {
         }
     }
 
-    /**
-     * 跨进程读取本 Provider。
-     *
-     * <p>不能直接用 {@link android.content.ContentResolver#call(Uri, String, String, Bundle)}：
-     * 该方法只查询调用方进程内已缓存的 Provider 句柄，句柄不存在时直接抛
-     * {@code IllegalArgumentException: Unknown authority}，不会主动拉取。
-     * 被 hook 的宿主进程（如 com.huawei.health:DaemonService）首次调用时
-     * 可能没有缓存句柄，表现为联动全部静默失效。这里显式获取客户端句柄。
-     *
-     * @return Provider 返回的 Bundle；无法获取或调用失败时返回 null，由调用方记录诊断。
-     */
     public static Bundle callHost(Context context, String method, String arg, Bundle extras) {
         if (context == null || method == null) return null;
         if (cachedHostContext == null) cachedHostContext = context.getApplicationContext();
         ContentProviderClient client = null;
-        // debug 提示：这里每 30 秒最多打一条「Provider 不可达」日志。
         try {
             client = context.getContentResolver().acquireContentProviderClient(URI);
             if (client == null) {
-                // 宿主拉不起本模块进程时这里每条通知都会失败，日志必须限流，
-                // 否则刷满 logcat。
                 long now = android.os.SystemClock.elapsedRealtime();
                 if (now - unreachableLoggedAt > 30_000L) {
                     unreachableLoggedAt = now;
@@ -334,18 +253,10 @@ public final class SourceSettings extends ContentProvider {
                 try {
                     client.close();
                 } catch (RuntimeException ignored) {
-                    // 关闭失败不影响本次结果。
                 }
             }
         }
     }
-
-    // —— Provider 不可达时的宿主侧兜底 ——
-    //
-    // 宿主（targetSdk 35）在部分 ROM 上解析不到本应用的 Provider。兜底逻辑：
-    // 只读配置应答界面广播推来的快照；勿扰握手用进程内状态机（与 Provider 里的
-    // 同构，只是活在宿主进程里）。握手状态跨进程无需一致——写表和应用都发生在
-    // :PhoneService，它的状态自洽即可。
 
     private static final int FB_NOT_SET = Integer.MIN_VALUE;
     private static volatile int fbExpectedWatch = FB_NOT_SET;
@@ -357,10 +268,6 @@ public final class SourceSettings extends ContentProvider {
     private static volatile boolean fbPhoneSuppress = true;
     private static volatile String fbDndStatus = "";
 
-    /**
-     * 兜底握手的联动记录：内存 + 宿主 no_backup 下的小文件（界面经 Root 读取展示）。
-     * Provider 可达时记录走 {@code recordDndSync} 进应用 prefs，两条路互补。
-     */
     private static volatile String fbLastDirection = "";
     private static volatile long fbLastSyncAt;
     private static volatile int fbLastSyncState = 2;
@@ -376,7 +283,6 @@ public final class SourceSettings extends ContentProvider {
             java.io.File dir = new java.io.File(app.getNoBackupFilesDir(), "huawei_trim");
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             java.io.File file = new java.io.File(dir, "dnd_record.json");
-            // 历史数组（新条目在前，保留 20 条）；兼容旧的单对象格式。
             org.json.JSONArray history = new org.json.JSONArray();
             if (file.isFile()) {
                 String old = new String(java.nio.file.Files.readAllBytes(file.toPath()),
@@ -431,10 +337,6 @@ public final class SourceSettings extends ContentProvider {
         return loaded;
     }
 
-    /**
-     * Provider 不可达时的应答：只读配置来自推送快照，勿扰握手走宿主侧状态机。
-     * 拿不到快照且方法没有本地语义时返回 null，调用方维持原有降级行为。
-     */
     private static Bundle answerFallback(Context context, String method, String arg) {
         Bundle cache = snapshot();
         switch (method) {
@@ -502,9 +404,7 @@ public final class SourceSettings extends ContentProvider {
                 return out;
             }
             case "begin_watch_write": {
-                // 与 Provider 语义一致：记下回声窗口并放行。allowed=false 会让
 
-                // 回声窗收到第一条匹配回报即失效（一次性），窗口 3 秒够蓝牙往返。
                 int state = parseIntOr(arg, 2);
                 fbExpectedWatch = state;
                 fbWatchEchoUntil = android.os.SystemClock.elapsedRealtime() + 3_000L;
@@ -542,7 +442,6 @@ public final class SourceSettings extends ContentProvider {
     private static Bundle fallbackWatchChanged(Context context, Bundle cache, String arg) {
         int state = parseIntOr(arg, 2);
         long now = android.os.SystemClock.elapsedRealtime();
-        // 回声窗一次性：只吞自己写表触发的第一条回报，后续真实开关照常处理。
         if (fbExpectedWatch == state && now <= fbWatchEchoUntil) {
             fbExpectedWatch = FB_NOT_SET;
             return new Bundle();
@@ -550,8 +449,6 @@ public final class SourceSettings extends ContentProvider {
         if (now > fbWatchEchoUntil) fbExpectedWatch = FB_NOT_SET;
         int mode = cache == null ? DND_OFF : cache.getInt("dndMode", DND_OFF);
         if (!sendsToPhone(mode)) return new Bundle();
-        // 不在此处检查勿扰授权：应用动作走通知监听器的 requestInterruptionFilter，
-        // 不需要授权（见 DndSyncBridge.requestPhoneDnd）。
         boolean apply = fbLastWatchState != state
                 || isPhoneDndActive(context) != (state == 1);
         fbLastWatchState = state;
@@ -610,8 +507,6 @@ public final class SourceSettings extends ContentProvider {
         publish(context);
     }
 
-    // —— 运动健康净化（purge.*）——
-
     public static boolean getPurgeSwitch(Context context, String key) {
         return prefs(context).getBoolean(key, false);
     }
@@ -633,8 +528,6 @@ public final class SourceSettings extends ContentProvider {
     public static void setCalendarAlarmEnabled(Context context, boolean enabled) {
         prefs(context).edit().putBoolean("calendar.alarm_enabled", enabled).apply();
     }
-
-    // —— 电量提醒（手机 ↔ 手表）——
 
     public static boolean isBatteryEnabled(Context context) {
         return prefs(context).getBoolean("battery.enabled", true);
@@ -711,8 +604,6 @@ public final class SourceSettings extends ContentProvider {
         publish(context);
     }
 
-    // —— 入睡联动 ——
-
     public static boolean isSleepDndOnSleep(Context context) {
         return prefs(context).getBoolean("sleep.dnd_on_sleep", false);
     }
@@ -759,10 +650,6 @@ public final class SourceSettings extends ContentProvider {
         return prefs(context).getString(KEY_DND_STATUS, "");
     }
 
-    /**
-     * 实况窗常见来源应用预置名单（外卖 / 出行 / 快递等）。
-     * 小米超级岛新出现的来源会按焦点通知自动入册，无需手动维护。
-     */
     private static final String[] ORIGINAL_PACKAGES = {
             "com.sankuai.meituan",
             "com.sankuai.meituan.takeoutnew",
@@ -780,7 +667,6 @@ public final class SourceSettings extends ContentProvider {
     private static final String[] ORIGINAL_LABELS = {
             "美团",
             "美团外卖",
-            // me.ele 已由饿了么更名「淘宝闪购」（上海拉扎斯，2025），保持包名兼容。
             "淘宝闪购",
             "淘宝",
             "淘宝特价版",
@@ -793,7 +679,6 @@ public final class SourceSettings extends ContentProvider {
             "顺丰速运"
     };
 
-    /** 媒体播放类来源：卡片无通知载体，单独一组便于勾选。 */
     private static final String[] MEDIA_PACKAGES = {
             "tv.danmaku.bili",
             "com.ss.android.ugc.aweme",
@@ -813,7 +698,6 @@ public final class SourceSettings extends ContentProvider {
             "喜马拉雅"
     };
 
-    /** 预置媒体来源包名，供 {@link #list} 与媒体卡归因共用。 */
     public static String[] mediaPackages() {
         return MEDIA_PACKAGES.clone();
     }
@@ -886,19 +770,12 @@ public final class SourceSettings extends ContentProvider {
         return prefs(context).getBoolean(name, false);
     }
 
-    /**
-     * 默认挂载的应用：首次安装/清空配置后预勾选，用户可随时关闭。
-     *
-     * <p>覆盖最常用的实况场景——时钟计时器、外卖配送（京东/美团/饿了么）、打车导航。
-     * 预勾选只是「初始值」，之后一切以用户开关为准（关闭过就不会被重新打开）。
-     */
     private static final String[] DEFAULT_ENABLED = {
             "com.android.deskclock",
             "com.jingdong.app.mall", "com.sankuai.meituan", "me.ele",
             "com.sdu.didi.psenger", "com.autonavi.minimap"
     };
 
-    /** 首次运行时给常用应用挂上默认开关；已处理过则跳过（尊重用户后续改动）。 */
     public static void ensureDefaults(Context context) {
         if (context == null) return;
         try {
@@ -916,16 +793,11 @@ public final class SourceSettings extends ContentProvider {
         }
     }
 
-    /** 该来源是否被用户显式关闭（区别于「从未设置」——未设置按模式默认）。 */
     public static boolean isExplicitlyDisabled(Context context, String name) {
         android.content.SharedPreferences prefs = prefs(context);
         return prefs.contains(name) && !prefs.getBoolean(name, true);
     }
 
-    /**
-     * 生效态勾选：全部应用模式下「从未设置」默认转发、显式关闭即屏蔽；
-     * 仅选中模式下仅显式开启才转发。
-     */
     public static boolean effectiveEnabled(Context context, String name) {
         return isSyncAllFocus(context) ? !isExplicitlyDisabled(context, name) : enabled(context, name);
     }
@@ -966,10 +838,6 @@ public final class SourceSettings extends ContentProvider {
         publish(context);
     }
 
-    /**
-     * 实况窗模板类型：1 = 基础文本，3 = 进度可视化（华为官方取值）。
-     * 默认 1，与改动前的行为一致；改 3 用于真机比对进度条是否出现。
-     */
     public static int getProgressTemplate(Context context) {
         return prefs(context).getInt(KEY_LIVE_PROGRESS_TEMPLATE, 1) == 3 ? 3 : 1;
     }
@@ -979,10 +847,6 @@ public final class SourceSettings extends ContentProvider {
         publish(context);
     }
 
-    /**
-     * 勿扰穿透名单。手机处于勿扰、通知按规则本该被拦下时，
-     * 名单内应用的通知仍然推送到手表，避免漏掉家人消息这类关键提醒。
-     */
     public static java.util.Set<String> getDndPassApps(Context context) {
         String raw = prefs(context).getString(KEY_DND_PASS_APPS, "");
         java.util.Set<String> packages = new java.util.LinkedHashSet<>();
@@ -1069,13 +933,6 @@ public final class SourceSettings extends ContentProvider {
 
     @Override public boolean onCreate() { return true; }
 
-    /**
-     * 解析调用方包名。
-     *
-     * <p>{@link #getCallingPackage()} 依赖调用方是否被记入 Provider 的调用栈，
-     * 经 {@link ContentProviderClient#call} 进入时可能为空。此时退回按调用 UID
-     * 反查包名，保证宿主白名单判定不会因 IPC 方式变化而失效。
-     */
     private String resolveCaller(Context context) {
         String caller = getCallingPackage();
         if (caller != null) return caller;
@@ -1113,8 +970,6 @@ public final class SourceSettings extends ContentProvider {
                     if (known == null && extras != null && extras.getBoolean("observed")) {
                         JSONObject group = readGroup(context, OBSERVED);
                         try {
-                            // 满员淘汰最早入册的一条（JSONObject 用 LinkedHashMap
-                            // 保插入序，keys().next() 即最旧），避免新发现被永久挡死。
                             while (group.length() >= 512) group.remove(group.keys().next());
                             group.put(arg, extras.getString("label", arg));
                             prefs(context).edit().putString("catalog." + OBSERVED, group.toString()).apply();
@@ -1127,7 +982,6 @@ public final class SourceSettings extends ContentProvider {
                     result.putBoolean("syncCall", isSyncCall(context));
                     result.putBoolean("probe", prefs(context).getBoolean("live.probe", false));
                     result.putInt("categories", known == null ? 0 : known.categories);
-                    // 生效态：全部应用模式下显式关闭=屏蔽，仅选中模式下才要求显式开启。
                     result.putBoolean("enabled", effectiveEnabled(context, arg));
                     return result;
                 }
@@ -1181,7 +1035,6 @@ public final class SourceSettings extends ContentProvider {
                         int state = Integer.parseInt(arg);
                         int previous = getLastWatchDndState(context);
                         prefs(context).edit().putInt(KEY_DND_WATCH_STATE, state).apply();
-                        // 回声一次性：吞掉第一条匹配回报即失效，别把后续真实开关也吞了。
                         boolean echo = expectedWatch == state && SystemClock.elapsedRealtime() <= watchEchoUntil;
                         if (echo) {
                             expectedWatch = Integer.MIN_VALUE;
@@ -1189,7 +1042,6 @@ public final class SourceSettings extends ContentProvider {
                         }
                         if (SystemClock.elapsedRealtime() > watchEchoUntil) expectedWatch = Integer.MIN_VALUE;
                         if (!sendsToPhone(getDndMode(context))) return result;
-                        // 不查勿扰授权：应用走通知监听器的 requestInterruptionFilter，无需授权。
                         if (previous != state || isPhoneDndActive(context) != (state == 1)) {
                             expectedPhone = state;
                             phoneEchoUntil = SystemClock.elapsedRealtime() + 2_000;

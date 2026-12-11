@@ -75,7 +75,6 @@ final class ArkMarketingFilter {
             modified = filterPosition(positions, HEART_POSITION);
             modified = filterPosition(positions, MOOD_POSITION) || modified;
         }
-        // Cache and response envelopes can carry their own result and a data body.
         if (level >= 2) return modified;
         Object nested = document.opt("data");
         if (nested instanceof JSONObject) return filter((JSONObject) nested, level + 1) || modified;
@@ -87,7 +86,6 @@ final class ArkMarketingFilter {
                     return true;
                 }
             } catch (JSONException malformedBody) {
-                // Keep the existing body while applying the verified outer positions.
             }
         }
         return modified;
