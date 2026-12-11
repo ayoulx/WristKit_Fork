@@ -112,6 +112,7 @@ public final class PurgeBridge {
     private static void attempt(XposedInterface framework, String code, Hooklet work) {
         try {
             work.apply();
+            LinkageDiagnostics.mark("PURGE_" + code + "_OK");
         } catch (Throwable error) {
             LinkageDiagnostics.failure("PURGE_" + code, error);
             Log.w(TAG, "Purge hook failed: " + code, error);
@@ -214,9 +215,24 @@ public final class PurgeBridge {
                     LinkageDiagnostics.detail("PURGE_SKIP_SDK", "absent=" + name);
                     return;
                 }
-                Method onCreate = provider.getDeclaredMethod("onCreate", boolean.class);
-                framework.hook(onCreate).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> config(context).trimStartupSdks ? false : chain.proceed());
+                Method onCreate = null;
+                for (Method candidate : provider.getDeclaredMethods()) {
+                    if (candidate.getName().equals("onCreate")) {
+                        onCreate = candidate;
+                        break;
+                    }
+                }
+                if (onCreate == null) {
+                    LinkageDiagnostics.detail("PURGE_SKIP_SDK", "surface=" + surface(provider));
+                    return;
+                }
+                Method target = onCreate;
+                boolean boolReturn = target.getReturnType() == boolean.class;
+                framework.hook(target).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            if (!config(context).trimStartupSdks) return chain.proceed();
+                            return boolReturn ? Boolean.FALSE : null;
+                        });
             });
         }
         attempt(framework, "AUTO_UPDATE_SERVICE", () -> {
