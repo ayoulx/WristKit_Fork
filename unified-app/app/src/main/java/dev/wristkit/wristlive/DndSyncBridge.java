@@ -53,10 +53,7 @@ public final class DndSyncBridge extends XposedModule {
     private ClassLoader loader;
     private Context context;
     private boolean phoneDnd;
-    private Boolean pendingWatchWrite;
-    private boolean retryingWatch;
     private Object extraDisturbListener;
-    private boolean writingWatch;
     private long phoneSyncRequest;
     private int requestObserverAttempts;
 
@@ -208,290 +205,22 @@ public final class DndSyncBridge extends XposedModule {
     }
 
     private void enqueuePhone(boolean state) {
-        if (!SourceSettings.sendsToWatch(call(context, "dnd_config", null).getInt("mode"))) return;
-        pendingWatchWrite = state;
-        retryingWatch = false;
-        sendPending();
+        // 手机→手表方向不再有原生通道（华为未预留接口，界面已禁用该方向）；
+        // 替代方案是「勿扰时手表静默收通知」（installSilentPushHook），与写表无关。
     }
 
-    private void sendPending() {
-        if (writingWatch || pendingWatchWrite == null) return;
-        boolean desired = pendingWatchWrite;
-        pendingWatchWrite = null;
-        if (!SourceSettings.sendsToWatch(call(context, "dnd_config", null).getInt("mode"))) return;
-        try {
-            Object device = connectedDevice();
-            String id = deviceId(device);
-            if (device == null || id == null || id.isEmpty()) {
-                if (isPhoneServiceProcess()) {
-                    LinkageDiagnostics.mark("DND_PUSH_NO_DEVICE");
-                    status("watch_disconnected");
-                }
-                return;
-            }
-            boolean supportsSampleDisturb = supportsDisturbSyncSample(device);
-            Object capability = deviceCapability(id);
-            boolean supportsLegacyAvoid = isLegacyAvoidDisturbSupported(capability);
-
-            if (isPhoneServiceProcess()) {
-                if (supportsSampleDisturb) {
-                    LinkageDiagnostics.mark("DND_PUSH_SAMPLE");
-                    sendNativeDisturbSample(device, desired);
-                } else {
-                    // 能力位没报 disturb_sync_sample 的表（GT 6 Pro 等）也要试发：
-                    // 样例 TLV 是设置写入，不支持的表会忽略；按能力位静默跳过
-                    // 等于手机→手表方向在新表上永远缺失（实测确实如此）。
-                    LinkageDiagnostics.mark("DND_PUSH_BEST_EFFORT");
-                    sendNativeDisturbSample(device, desired);
-                    if (!supportsLegacyAvoid) {
-                        call(context, "report_phone_guard", flag(desired));
-                    }
-                }
-                return;
-            }
-
-            if (supportsSampleDisturb || !supportsLegacyAvoid) {
-                // Handled in :PhoneService so background sync works even when main UI is closed.
-                return;
-            }
-
-            writingWatch = true;
-            Class<?> callback = type(CALLBACK);
-            Class<?> managerType = type("nak");
-            Object manager = managerType.getMethod("e").invoke(null);
-            Object read = response(callback, (code, data) ->
-                    readDeviceSetting(id, manager, callback, desired, code, data));
-            managerType.getMethod("c", callback).invoke(manager, read);
-        } catch (Throwable error) {
-            Log.w(TAG, "Watch DND request failed in " + process, error);
-            if (writingWatch) {
-                finishPhone("watch_error");
-            } else if (isPhoneServiceProcess()) {
-                status("watch_error");
-            }
-        }
-    }
-
-    private void sendNativeDisturbSample(Object device, boolean desired) {
-        if (!call(context, "begin_watch_write", flag(desired)).getBoolean("allowed")) {
-            LinkageDiagnostics.mark("DND_PUSH_NOT_ALLOWED");
-            return;
-        }
-        try {
-            // 旧移植只调了 nir.a(device)（把设备挂上扰动管理器），从未构造并发送
-            // 样例本身——手表当然不理。这里补全：按 watchHomeDndState 观察到的
-            // TLV 结构构造状态样例，经样例总线/扰动管理器的发送方法下发，
-            // 同时保留旧调用（部分固件由它触发同步）。
-            Object disturbMgr = type("nir").getMethod("b").invoke(null);
-            type("nir").getMethod("a", type(DEVICE)).invoke(disturbMgr, device);
-            boolean sent = sendDisturbCommand(device, disturbMgr, desired);
-            call(context, "report_phone_dnd", flag(desired));
-            LinkageDiagnostics.mark(sent ? "DND_PUSH_SENT" : "DND_PUSH_NO_SEND_PATH");
-            Log.i(TAG, "Phone->watch DND sync on=" + desired + " sent=" + sent);
-        } catch (Throwable error) {
-            call(context, "end_watch_write", null);
-            LinkageDiagnostics.failure("DND_PUSH_FAILED", error);
-            Log.w(TAG, "Failed sending watch DND sync", error);
-            status("watch_error");
-        }
-    }
-
-    /**
+            /**
      * 构造勿扰状态样例并寻找宿主的发送入口下发。
      *
      * <p>该通道实测是 JSON 载荷（手表上报 {@code {"disturbStatus":0/1}}），
      * 先按 JSON 命令样例发，再试二进制 TLV 镜像。发送入口按签名特征找，
      * 排除接收形状（onDataReceived 一族——上一轮就是误调了它，本地空转）。</p>
      */
-    private boolean sendDisturbCommand(Object device, Object disturbMgr, boolean desired) {
-        String json = "{\"disturbStatus\":" + (desired ? 1 : 0) + "}";
-        byte[][] payloads = new byte[][]{
-                json.getBytes(StandardCharsets.UTF_8),
-                buildDisturbPayload(desired)
-        };
-        String[] tags = new String[]{"json", "tlv"};
-        for (Object target : new Object[]{disturbMgr, sampleBroker()}) {
-            if (target == null) continue;
-            for (int i = 0; i < payloads.length; i++) {
-                Object sample = createDisturbSample(desired, payloads[i]);
-                if (sample == null) continue;
-                if (tryInvokeSend(target, device, sample)) {
-                    LinkageDiagnostics.mark("DND_PUSH_VIA_" + tags[i] + "_" + target.getClass().getSimpleName());
-                    return true;
-                }
-            }
-        }
-        // 没找到发送入口：把两个通道对象的公开方法面拓印进日志——下一轮按
-        // 真实 API 形状定发送入口，不再盲猜。
-        if (disturbMgr != null) {
-            LinkageDiagnostics.detail("DND_API_" + disturbMgr.getClass().getSimpleName(),
-                    surfaceDump(disturbMgr));
-        }
-        Object broker = sampleBroker();
-        if (broker != null) {
-            LinkageDiagnostics.detail("DND_API_" + broker.getClass().getSimpleName(),
-                    surfaceDump(broker));
-        }
-        return false;
-    }
-
-    /** 类的公开实例方法面（名字+参数个数），压缩成一行供日志拓印。 */
-    private static String surfaceDump(Object target) {
-        StringBuilder out = new StringBuilder();
-        for (Method method : target.getClass().getMethods()) {
-            if (method.getDeclaringClass() == Object.class) continue;
-            if (out.length() > 220) break;
-            out.append(method.getName()).append('(').append(method.getParameterCount()).append(") ");
-        }
-        return out.toString().trim();
-    }
-
-    /** watchHomeDndState 的镜像布局：magic|0x0504|event|0x06010207|0x0301|len=1|state|0x0808。 */
-    private static byte[] buildDisturbPayload(boolean desired) {
-        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(20);
-        buffer.putInt(0x831a8418);
-        buffer.putShort((short) 0x0504);
-        buffer.putInt(WATCH_DND_EVENT);
-        buffer.putInt(0x06010207);
-        buffer.putShort((short) 0x0301);
-        buffer.put((byte) 1);
-        buffer.put((byte) (desired ? 1 : 0));
-        buffer.putShort((short) 0x0808);
-        return buffer.array();
-    }
-
-    /** 构造 erp 样例对象：优先 (String,int,byte[]) 构造器，退回无参 + setter。 */
-    private Object createDisturbSample(boolean desired, byte[] payload) {
-        try {
-            Class<?> sampleType = type("erp");
-            for (java.lang.reflect.Constructor<?> ctor : sampleType.getDeclaredConstructors()) {
-                Class<?>[] params = ctor.getParameterTypes();
-                if (params.length == 3 && params[0] == String.class
-                        && params[1] == int.class && params[2] == byte[].class) {
-                    ctor.setAccessible(true);
-                    return ctor.newInstance("hw.device.disturb", 1, payload);
-                }
-            }
-            for (java.lang.reflect.Constructor<?> ctor : sampleType.getDeclaredConstructors()) {
-                if (ctor.getParameterTypes().length == 0) {
-                    ctor.setAccessible(true);
-                    Object sample = ctor.newInstance();
-                    invokeSetter(sample, "setSrcPkgName", String.class, "hw.device.disturb");
-                    invokeSetter(sample, "setCommandId", int.class, 1);
-                    invokeSetter(sample, "setData", byte[].class, payload);
-                    invokeSetter(sample, "a", byte[].class, payload);
-                    return sample;
-                }
-            }
-        } catch (Throwable error) {
-            Log.w(TAG, "Could not build disturb sample", error);
-        }
-        return null;
-    }
-
-    private static void invokeSetter(Object target, String name, Class<?> type, Object value) {
-        try {
-            target.getClass().getMethod(name, type).invoke(target, value);
-        } catch (ReflectiveOperationException ignored) {
-        }
-    }
-
-    private Object sampleBroker() {
-        try {
-            return type("eqe").getMethod("b").invoke(null);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    /** 在目标对象上找发送形态的实例方法并调用；排除接收一族。 */
-    private boolean tryInvokeSend(Object target, Object device, Object sample) {
-        Class<?> sampleType = sample.getClass();
-        // 先按名字偏好（send/write/push/notify/transmit），再退到形状匹配。
-        for (int pass = 0; pass < 2; pass++) {
-            for (Method method : target.getClass().getMethods()) {
-                if (method.getDeclaringClass() == Object.class) continue;
-                String name = method.getName().toLowerCase(java.util.Locale.ROOT);
-                // 接收/解析一族绝不能调：onDataReceived 的形状 (int,Device,ero) 与
-                // 发送一致，误调等于本地分发、手表毫无感知（上一轮的假 SENT）。
-                if (name.contains("receive") || name.contains("ondata")
-                        || name.contains("parse") || name.contains("read")
-                        || name.contains("get") || name.contains("regist")) continue;
-                boolean preferred = name.contains("send") || name.contains("write")
-                        || name.contains("push") || name.contains("notify") || name.contains("transmit");
-                if (pass == 0 && !preferred) continue;
-                Class<?>[] params = method.getParameterTypes();
-                if (!matchesSendShape(params, sampleType)) continue;
-                try {
-                    method.setAccessible(true);
-                    // 按参数类型逐位填充：Device→设备、样例型→样例、String→来源标识、数值→0。
-                    Object[] args = new Object[params.length];
-                    for (int i = 0; i < params.length; i++) {
-                        Class<?> p = params[i];
-                        if (p.isAssignableFrom(device.getClass()) || DEVICE.equals(p.getName())) {
-                            args[i] = device;
-                        } else if (p.isAssignableFrom(sampleType)) {
-                            args[i] = sample;
-                        } else if (p == String.class) {
-                            args[i] = "hw.device.disturb";
-                        } else if (p == int.class || p == Integer.class) {
-                            args[i] = 0;
-                        } else if (p == long.class || p == Long.class) {
-                            args[i] = 0L;
-                        } else {
-                            args[i] = null;
-                        }
-                    }
-                    method.invoke(target, args);
-                    Log.i(TAG, "Disturb sample sent via " + target.getClass().getName()
-                            + "#" + method.getName());
-                    LinkageDiagnostics.detail("DND_SEND_METHOD", target.getClass().getSimpleName()
-                            + "#" + method.getName());
-                    return true;
-                } catch (Throwable ignored) {
-                    // 签名像但语义不对，继续试下一个候选。
-                }
-            }
-        }
-        return false;
-    }
-
-    private boolean matchesSendShape(Class<?>[] params, Class<?> sampleType) {
-        try {
-            Class<?> deviceType = type(DEVICE);
-            Class<?> base = type("ero");
-            boolean devFirst = params.length >= 2
-                    && (params[0].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[0]))
-                    && (params[1].isAssignableFrom(sampleType) || base.isAssignableFrom(params[1]));
-            // (Device, 样例) / (Device, 样例, …)
-            if (devFirst) return true;
-            // (String, Device, 样例)：srcPkgName 打头的发送面。
-            if (params.length >= 3 && params[0] == String.class) {
-                boolean dev = params[1].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[1]);
-                boolean smp = params[2].isAssignableFrom(sampleType) || base.isAssignableFrom(params[2]);
-                if (dev && smp) return true;
-            }
-            // (int/long, Device, 样例)
-            if (params.length == 3 && (params[0] == int.class || params[0] == long.class)) {
-                boolean dev = params[1].isAssignableFrom(deviceType) || deviceType.isAssignableFrom(params[1]);
-                boolean smp = params[2].isAssignableFrom(sampleType) || base.isAssignableFrom(params[2]);
-                return dev && smp;
-            }
-        } catch (ClassNotFoundException ignored) {
-        }
-        return false;
-    }
-
-    private boolean supportsDisturbSyncSample(Object device) {
-        try {
-            return (boolean) type("esi").getMethod("c", type(DEVICE), int.class)
-                    .invoke(null, device, CAPABILITY_DISTURB_SYNC);
-        } catch (ReflectiveOperationException error) {
-            return false;
-        }
-    }
-
-    private Object deviceCapability(String id) {
+        /** 类的公开实例方法面（名字+参数个数），压缩成一行供日志拓印。 */
+        /** watchHomeDndState 的镜像布局：magic|0x0504|event|0x06010207|0x0301|len=1|state|0x0808。 */
+        /** 构造 erp 样例对象：优先 (String,int,byte[]) 构造器，退回无参 + setter。 */
+                /** 在目标对象上找发送形态的实例方法并调用；排除接收一族。 */
+                private Object deviceCapability(String id) {
         try {
             Object cap = type("err").getMethod("b", String.class).invoke(null, id);
             if (cap != null) return cap;
@@ -504,121 +233,7 @@ public final class DndSyncBridge extends XposedModule {
         }
     }
 
-    private boolean isLegacyAvoidDisturbSupported(Object capability) {
-        if (capability == null) return false;
-        try {
-            return (boolean) type(CAPABILITY).getMethod("isAvoidDisturb").invoke(capability);
-        } catch (ReflectiveOperationException error) {
-            return false;
-        }
-    }
-
-    private void readDeviceSetting(String id, Object manager, Class<?> callback,
-            boolean desired, int code, Object data) {
-        if (pendingWatchWrite != null
-                || !SourceSettings.sendsToWatch(call(context, "dnd_config", null).getInt("mode"))) {
-            finishPhone(null);
-            return;
-        }
-        try {
-            if (!id.equals(deviceId(connectedDevice()))) {
-                finishPhone("watch_disconnected");
-                return;
-            }
-            Class<?> setting = type("com.huawei.datatype.DataDeviceAvoidDisturbInfo");
-            Object record;
-            if (code == 0 && data instanceof List && ((List<?>) data).size() == 1) {
-                record = ((List<?>) data).get(0);
-            } else if (code == 100001 && data instanceof List && ((List<?>) data).isEmpty()) {
-                record = setting.getDeclaredConstructor().newInstance();
-                setting.getMethod("setDeviceAvoidDisturbIndex", int.class).invoke(record, 1);
-                setting.getMethod("setDeviceAvoidDisturbCycle", int.class).invoke(record, 127);
-            } else {
-                finishPhone("watch_setting_unavailable");
-                return;
-            }
-            if ((int) setting.getMethod("getDeviceAvoidDisturbTimeSwitch").invoke(record) == 1) {
-                // The legacy packet uses a single slot for both the schedule and the manual switch.
-                finishPhone("watch_schedule");
-                return;
-            }
-            setting.getMethod("setDeviceAvoidDisturbSwitch", int.class).invoke(record, desired ? 1 : 0);
-            sendDeviceCommand(id, manager, callback, record, desired);
-        } catch (Throwable error) {
-            Log.w(TAG, "Could not prepare watch DND command", error);
-            finishPhone("watch_error");
-        }
-    }
-
-    private void sendDeviceCommand(String id, Object manager, Class<?> callback,
-            Object record, boolean desired) throws ReflectiveOperationException {
-        Object capability = deviceCapability(id);
-        if (capability == null) {
-            finishPhone("watch_setting_unavailable");
-            return;
-        }
-        Class<?> capabilityType = type(CAPABILITY);
-        boolean extended = (boolean) capabilityType.getMethod("isSupportQueryAllowDisturbContent")
-                .invoke(capability);
-        ByteBuffer payload = ByteBuffer.allocate(extended ? 26 : 22);
-        Method encode = manager.getClass().getDeclaredMethod("b", ByteBuffer.class,
-                type("com.huawei.datatype.DataDeviceAvoidDisturbInfo"), capabilityType);
-        encode.setAccessible(true);
-        encode.invoke(manager, payload, record, capability);
-        Class<?> commandType = type("com.huawei.datatype.DeviceCommand");
-        Object command = commandType.getDeclaredConstructor().newInstance();
-        commandType.getMethod("setServiceID", int.class).invoke(command, 1);
-        commandType.getMethod("setCommandID", int.class).invoke(command, AVOID_DISTURB_COMMAND);
-        commandType.getMethod("setmIdentify", String.class).invoke(command, id);
-
-        if (!call(context, "begin_watch_write", flag(desired)).getBoolean("allowed")) {
-            finishPhone(null);
-            return;
-        }
-        long deadline = SystemClock.elapsedRealtime() + COMMAND_TIMEOUT;
-        Object[] registered = new Object[1];
-        Runnable timeout = () -> {
-            unregister(manager, callback, registered[0]);
-            call(context, "end_watch_write", null);
-            if (pendingWatchWrite == null && !retryingWatch
-                    && SourceSettings.isPhoneDndActive(context) == desired) {
-                retryingWatch = true;
-                pendingWatchWrite = desired;
-                finishPhone(null);
-            } else {
-                finishPhone("watch_no_ack");
-            }
-        };
-        registered[0] = response(callback, (code, data) -> {
-            if (SystemClock.elapsedRealtime() >= deadline) return;
-            handler.removeCallbacks(timeout);
-            unregister(manager, callback, registered[0]);
-            if (code == 0 && data instanceof Number && ((Number) data).intValue() == 100000) {
-                call(context, "report_phone_dnd", flag(desired));
-                Log.i(TAG, "Watch acknowledged DND on=" + desired);
-                finishPhone(null);
-            } else {
-                call(context, "end_watch_write", null);
-                Log.i(TAG, "Watch DND response code=" + code
-                        + " result=" + (data instanceof Number ? data : "unavailable"));
-                finishPhone("watch_rejected");
-            }
-        });
-        handler.postDelayed(timeout, COMMAND_TIMEOUT);
-        try {
-            type("mos").getMethod("d").invoke(null);
-            manager.getClass().getMethod("c", commandType, ByteBuffer.class, int.class, callback, boolean.class)
-                    .invoke(manager, command, payload, AVOID_DISTURB_COMMAND, registered[0], true);
-            Log.i(TAG, "Sent watch DND command, on=" + desired);
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            handler.removeCallbacks(timeout);
-            unregister(manager, callback, registered[0]);
-            call(context, "end_watch_write", null);
-            throw error;
-        }
-    }
-
-    private void unregister(Object manager, Class<?> callback, Object proxy) {
+                private void unregister(Object manager, Class<?> callback, Object proxy) {
         try {
             manager.getClass().getMethod("b", int.class, callback).invoke(manager, AVOID_DISTURB_COMMAND, proxy);
         } catch (ReflectiveOperationException error) {
@@ -626,13 +241,7 @@ public final class DndSyncBridge extends XposedModule {
         }
     }
 
-    private void finishPhone(String status) {
-        if (status != null) status(status);
-        writingWatch = false;
-        sendPending();
-    }
-
-    private void status(String state) {
+        private void status(String state) {
         call(context, "dnd_status", state);
         Log.i(TAG, state);
     }
@@ -654,7 +263,7 @@ public final class DndSyncBridge extends XposedModule {
                     .intercept(chain -> {
                         Object result = chain.proceed();
                         Object device = chain.getArg(0);
-                        if (device != null && !supportsDisturbSyncSample(device)) {
+                        if (device != null) {
                             listenForDisturbSamples();
                         }
                         return result;

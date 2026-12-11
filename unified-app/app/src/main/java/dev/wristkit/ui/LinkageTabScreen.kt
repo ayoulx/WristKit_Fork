@@ -264,9 +264,9 @@ private fun SuperIslandLiveSubTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                    insideMargin = PaddingValues(14.dp)
+                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
-                    HomeDocksBanner(
+                    StatusDotRow(
                         title = "未开启运动健康通知使用权",
                         detail = "开启后才能拦截${livePlatformName}通知并转发至手表实况窗",
                         ok = false,
@@ -637,9 +637,9 @@ private fun DndSyncSubTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                    insideMargin = PaddingValues(14.dp)
+                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                 ) {
-                    HomeDocksBanner(
+                    StatusDotRow(
                         title = "未授予勿扰控制权限",
                         detail = "手表同步勿扰至手机需要勿扰控制权限",
                         ok = false,
@@ -677,14 +677,7 @@ private fun DndSyncSubTab(
                     onCheckedChange = { checked ->
                         SourceSettings.setDndMode(
                             context,
-                            when {
-                                checked && dndMode == SourceSettings.DND_PHONE_TO_WATCH ->
-                                    SourceSettings.DND_BIDIRECTIONAL
-                                checked -> SourceSettings.DND_WATCH_TO_PHONE
-                                dndMode == SourceSettings.DND_BIDIRECTIONAL ->
-                                    SourceSettings.DND_PHONE_TO_WATCH
-                                else -> SourceSettings.DND_OFF
-                            }
+                            if (checked) SourceSettings.DND_WATCH_TO_PHONE else SourceSettings.DND_OFF
                         )
                         refreshLocal()
                     }
