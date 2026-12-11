@@ -743,18 +743,118 @@ private fun HomeTabScreen(
         contentPadding = pageContentPadding(insets),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            WristStatusHeroCard(
-                ready = coreReady && globalEnabled,
-                title = heroTitle,
-                subtitle = heroSubtitle,
-                bottomCaption = heroBottom,
-                onClick = onOpenGuide
-            )
+        item(key = "status_header") {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = heroTitle,
+                    style = MiuixTheme.textStyles.title3,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = heroSubtitle,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                Text(
+                    text = heroBottom,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
         }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+        item(key = "status_label") {
+            SmallTitle(text = "状态", insideMargin = PaddingValues(horizontal = 16.dp, vertical = 2.dp))
+        }
+
+        item(key = "status_group") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                StatusDotRow(
+                    title = if (state.inProcessMode) "宿主内置直连模式" else "Root 权限",
+                    detail = when {
+                        state.inProcessMode -> "进程内直连可直接保存生效"
+                        state.rootAvailable -> "支持写入配置并重启运动健康生效"
+                        else -> "需要 Root 权限写入配置并重启运动健康"
+                    },
+                    ok = state.canWrite,
+                    actionLabel = if (state.canWrite) null else "重新检测",
+                    onAction = if (state.canWrite) null else onRefresh
+                )
+                if (!state.inProcessMode) {
+                    ThinDivider()
+                    StatusDotRow(
+                        title = if (lsp.isCoreReady) "LSPosed 作用域" else lsp.headline,
+                        detail = if (lsp.isCoreReady) {
+                            buildString {
+                                append("运动健康✓")
+                                append(if (lsp.scopedNotification) "  通知管理✓" else "  通知管理未勾")
+                                if (PlatformProfile.supportsAlarmLinkage()) {
+                                    append(if (lsp.scopedClock) "  时钟✓" else "  时钟未勾")
+                                }
+                            }
+                        } else {
+                            "请在 LSPosed 中启用本模块并勾选运动健康"
+                        },
+                        ok = lsp.isCoreReady,
+                        actionLabel = if (lsp.isCoreReady) "重新检测" else "去设置",
+                        onAction = {
+                            if (lsp.isCoreReady) onRefresh() else LsposedProbe.openLsposedManager(context)
+                        }
+                    )
+                }
+                if (onOpenLinkage != null) {
+                    ThinDivider()
+                    StatusDotRow(
+                        title = if (permsOk) {
+                            if (PlatformProfile.supportsDndLinkage()) "实况窗与勿扰权限" else "实况窗权限"
+                        } else {
+                            "通知使用权或勿扰权限缺失"
+                        },
+                        detail = if (permsOk) {
+                            if (PlatformProfile.supportsDndLinkage()) "可接收通知，可控制手机勿扰" else "可接收通知，实况窗正常同步"
+                        } else {
+                            if (PlatformProfile.supportsDndLinkage()) {
+                                "实况窗与勿扰联动需要通知使用权及勿扰控制权限"
+                            } else {
+                                "实况窗同步需要开启华为运动健康的通知使用权"
+                            }
+                        },
+                        ok = permsOk,
+                        actionLabel = if (permsOk) {
+                            null
+                        } else if (state.rootAvailable) {
+                            "一键修复"
+                        } else {
+                            "去开启"
+                        },
+                        onAction = if (permsOk) {
+                            null
+                        } else {
+                            {
+                                if (state.rootAvailable) {
+                                    scope.launch {
+                                        ConfigStore.repairAllPermissionsViaRoot(context)
+                                        onRefresh()
+                                    }
+                                } else {
+                                    onOpenGuide()
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        item(key = "action_label") {
+            SmallTitle(text = "操作", insideMargin = PaddingValues(horizontal = 16.dp, vertical = 2.dp))
+        }
+
+        item(key = "action_group") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                 SuperSwitch(
                     title = "启用模块",
                     summary = if (globalEnabled) {
@@ -766,136 +866,51 @@ private fun HomeTabScreen(
                     enabled = state.canWrite,
                     onCheckedChange = { onSetTargets(listOf(globalTarget), it) }
                 )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HomeDocksBanner(
-                        title = when {
-                            state.inProcessMode -> "宿主内置直连模式"
-                            state.rootAvailable -> "已获得 Root 权限"
-                            else -> "未获得 Root 权限"
-                        },
-                        detail = when {
-                            state.inProcessMode -> "进程内直连可直接保存生效"
-                            state.rootAvailable -> "支持写入配置并重启运动健康生效"
-                            else -> "需要 Root 权限写入配置并重启运动健康"
-                        },
-                        ok = state.canWrite,
-                        actionLabel = if (state.canWrite) null else "重新检测",
-                        onAction = if (state.canWrite) null else onRefresh
-                    )
-
-                    if (!state.inProcessMode) {
-                        val sourceScopeName = "通知管理"
-                        HomeDocksBanner(
-                            title = if (lsp.isCoreReady) "已勾选 LSPosed 作用域" else lsp.headline,
-                            detail = if (lsp.isCoreReady) {
-                                buildString {
-                                    append("运动健康✓")
-                                    append(if (lsp.scopedNotification) "  ${sourceScopeName}✓" else "  ${sourceScopeName}未勾")
-                                    if (PlatformProfile.supportsAlarmLinkage()) {
-                                        append(if (lsp.scopedClock) "  时钟✓" else "  时钟未勾")
-                                    }
-                                }
-                            } else {
-                                "请在 LSPosed 中启用本模块并勾选运动健康"
-                            },
-                            ok = lsp.isCoreReady,
-                            actionLabel = if (lsp.isCoreReady) "重新检测" else "去设置",
-                            onAction = {
-                                if (lsp.isCoreReady) onRefresh() else LsposedProbe.openLsposedManager(context)
+                ThinDivider()
+                NavRow(
+                    title = if (restartingHealth) "正在重启…" else "重启运动健康",
+                    detail = when {
+                        !state.canWrite -> "请先授予 Root 权限"
+                        !state.hostInstalled -> "未安装华为运动健康"
+                        else -> "让界面精简与联动改动生效"
+                    },
+                    enabled = state.canWrite && state.hostInstalled && !restartingHealth,
+                    onClick = {
+                        scope.launch {
+                            restartingHealth = true
+                            ConfigStore.saveAll(context, state)
+                            val (_, msg) = ConfigStore.restartHealthWithDetail(context)
+                            restartingHealth = false
+                            if (!state.inProcessMode) {
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
-                        )
+                        }
                     }
-
-                    if (onOpenLinkage != null) {
-                        HomeDocksBanner(
-                            title = if (permsOk) {
-                                if (PlatformProfile.supportsDndLinkage()) "实况窗与勿扰权限已就绪"
-                                else "实况窗权限已就绪"
-                            } else "缺少通知使用权或勿扰权限",
-                            detail = if (permsOk) {
-                                if (PlatformProfile.supportsDndLinkage()) "华为运动健康可接收通知，助手可控制手机勿扰"
-                                else "华为运动健康可接收通知，实况窗可正常同步"
-                            } else {
-                                if (PlatformProfile.supportsDndLinkage()) {
-                                    "超级岛实况窗与勿扰联动需要通知使用权及勿扰控制权限"
-                                } else {
-                                    "超级岛实况窗同步需要开启华为运动健康的通知使用权"
-                                }
-                            },
-                            ok = permsOk,
-                            actionLabel = if (permsOk) {
-                                null
-                            } else if (state.rootAvailable) {
-                                "一键修复"
-                            } else {
-                                "去开启"
-                            },
-                            onAction = if (permsOk) {
-                                null
-                            } else {
-                                {
-                                    if (state.rootAvailable) {
-                                        scope.launch {
-                                            ConfigStore.repairAllPermissionsViaRoot(context)
-                                            onRefresh()
-                                        }
-                                    } else {
-                                        onOpenGuide()
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ActionButton(
-                        text = if (restartingHealth) "正在重启…" else "重启运动健康（让改动生效）",
-                        primary = true,
-                        enabled = state.canWrite && state.hostInstalled && !restartingHealth,
-                        disabledHint = if (!state.hostInstalled) "未安装华为运动健康" else "请先授予 Root 权限",
+                )
+                if (onOpenLinkage != null && PlatformProfile.supportsAlarmLinkage()) {
+                    ThinDivider()
+                    NavRow(
+                        title = if (restartingClock) "正在重启…" else "重启系统时钟",
+                        detail = if (state.rootAvailable && state.deskClockInstalled) {
+                            "让闹钟同步改动生效"
+                        } else if (!state.deskClockInstalled) {
+                            "未检测到系统时钟"
+                        } else {
+                            "需要 Root 权限"
+                        },
+                        enabled = state.rootAvailable && state.deskClockInstalled && !restartingClock,
                         onClick = {
                             scope.launch {
-                                restartingHealth = true
-                                ConfigStore.saveAll(context, state)
-                                val (_, msg) = ConfigStore.restartHealthWithDetail(context)
-                                restartingHealth = false
-                                if (!state.inProcessMode) {
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
+                                restartingClock = true
+                                val (_, msg) = ConfigStore.restartDeskClockWithDetail()
+                                restartingClock = false
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         }
                     )
-                    if (onOpenLinkage != null && PlatformProfile.supportsAlarmLinkage()) {
-                        ActionButton(
-                            text = if (restartingClock) "正在重启…" else "重启系统时钟（闹钟同步生效）",
-                            enabled = state.rootAvailable && state.deskClockInstalled && !restartingClock,
-                            disabledHint = if (!state.deskClockInstalled) "未检测到系统时钟" else "需要 Root 权限",
-                            onClick = {
-                                scope.launch {
-                                    restartingClock = true
-                                    val (_, msg) = ConfigStore.restartDeskClockWithDetail()
-                                    restartingClock = false
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        )
-                    }
                 }
             }
         }
-
         if (onOpenLinkage != null) {
             item(key = "linkage_title") {
                 SmallTitle(
