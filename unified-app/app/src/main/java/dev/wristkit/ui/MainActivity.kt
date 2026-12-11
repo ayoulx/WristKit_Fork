@@ -388,6 +388,8 @@ fun AssistantApp(
     }
 
     LaunchedEffect(Unit) {
+        // 应用启动即布置宿主保活闹钟（开关关闭时内部会自动撤掉）。
+        dev.wristkit.keepalive.HostKeepAlive.schedule(context)
         refreshAll(false)
     }
 
@@ -1037,6 +1039,7 @@ private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
                     onCheckedChange = {
                         keepalive = it
                         SourceSettings.setKeepalive(context, it)
+                        dev.wristkit.keepalive.HostKeepAlive.schedule(context)
                     }
                 )
                 SuperSwitch(

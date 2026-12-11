@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
@@ -217,7 +218,9 @@ internal fun WristStatusHeroCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    // 跟随 App 主题而非系统主题：App 深色 + 系统浅色（或反之）时，
+    // isSystemInDarkTheme() 与 onSurface（白字）会打架，卡片底色配白字看不见。
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val cardColor = when {
         ready && isDark -> Color(0xFF1A3825)
         ready -> Color(0xFFDFFAE4)
@@ -309,7 +312,8 @@ internal fun HomeDocksBanner(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
-    val isDark = isSystemInDarkTheme()
+    // 跟随 App 主题（同英雄卡：系统/应用主题不一致时浅底配白字看不见）。
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val bgColor = when {
         ok && isDark -> Color(0xFF1B3323)
         ok -> Color(0xFFE7F4EA)
@@ -479,7 +483,7 @@ internal fun CenteredMiuixDialogHost(
     }
 
     val fraction = progress.value.coerceIn(0f, 1f)
-    val isDark = isSystemInDarkTheme()
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
     val dialogSurface = if (isDark) Color(0xFF242426) else Color.White
 
     Box(

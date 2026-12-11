@@ -48,6 +48,7 @@ public final class WristLiveBridge extends XposedModule {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ContentObserver settingsObserver;
     private BroadcastReceiver configReceiver;
+    private BroadcastReceiver dndApplyReceiver;
     private NotificationListenerService currentListener;
     private final Runnable replay = () -> replayNotifications();
     private XiaomiLiveRelay relay;
@@ -116,10 +117,6 @@ public final class WristLiveBridge extends XposedModule {
                     configReceiver = new BroadcastReceiver() {
                         @Override public void onReceive(Context context, Intent intent) {
                             if (intent == null) return;
-                            if (ACTION_DND_APPLY.equals(intent.getAction())) {
-                                applyDndFromBridge(intent);
-                                return;
-                            }
                             Bundle config = intent.getBundleExtra(SourceSettings.EXTRA_CONFIG);
                             // 扁平 extras 用于 adb 手工下发与调试，字段名与整包一致。
                             if (config == null) config = intent.getExtras();
@@ -134,10 +131,21 @@ public final class WristLiveBridge extends XposedModule {
                     };
                     try {
                         IntentFilter pushFilter = new IntentFilter(SourceSettings.ACTION_PUSH_CONFIG);
-                        pushFilter.addAction(ACTION_DND_APPLY);
                         currentListener.registerReceiver(configReceiver,
                                 pushFilter,
                                 Context.RECEIVER_EXPORTED);
+                        // 勿扰应用请求是宿主内部广播（:PhoneService → :DaemonService），
+                        // 只允许同包送达——否则任何应用都能广播它来翻手机勿扰。
+                        dndApplyReceiver = new BroadcastReceiver() {
+                            @Override public void onReceive(Context context, Intent intent) {
+                                if (intent != null && ACTION_DND_APPLY.equals(intent.getAction())) {
+                                    applyDndFromBridge(intent);
+                                }
+                            }
+                        };
+                        currentListener.registerReceiver(dndApplyReceiver,
+                                new IntentFilter(ACTION_DND_APPLY),
+                                Context.RECEIVER_NOT_EXPORTED);
                     } catch (RuntimeException error) {
                         Log.w(TAG, "Could not register config receiver", error);
                     }
@@ -254,9 +262,16 @@ public final class WristLiveBridge extends XposedModule {
                 // 未注册成功时注销会抛 IllegalArgumentException，忽略。
             }
         }
+        if (currentListener != null && dndApplyReceiver != null) {
+            try {
+                currentListener.unregisterReceiver(dndApplyReceiver);
+            } catch (RuntimeException ignored) {
+            }
+        }
         currentListener = null;
         settingsObserver = null;
         configReceiver = null;
+        dndApplyReceiver = null;
         if (relay != null) relay.finishAll();
     }
 }

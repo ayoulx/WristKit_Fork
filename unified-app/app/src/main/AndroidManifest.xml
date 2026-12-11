@@ -84,6 +84,9 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
+        <!-- 宿主整包保活：应用侧 5 分钟检查一次，被划掉后用 Root 拉起。 -->
+        <receiver android:name="dev.wristkit.keepalive.HostKeepAlive$AlarmReceiver"
+            android:exported="false" />
         <!-- 桌面小组件：手表电量环。 -->
         <receiver
             android:name="dev.wristkit.wristlink.WatchBatteryWidget"
