@@ -503,7 +503,7 @@ public final class SourceSettings extends ContentProvider {
             }
             case "begin_watch_write": {
                 // 与 Provider 语义一致：记下回声窗口并放行。allowed=false 会让
-                // 手机→手表的勿扰写表在发送前就退出——这是该方向一直失效的根因。
+
                 // 回声窗收到第一条匹配回报即失效（一次性），窗口 3 秒够蓝牙往返。
                 int state = parseIntOr(arg, 2);
                 fbExpectedWatch = state;
@@ -542,8 +542,7 @@ public final class SourceSettings extends ContentProvider {
     private static Bundle fallbackWatchChanged(Context context, Bundle cache, String arg) {
         int state = parseIntOr(arg, 2);
         long now = android.os.SystemClock.elapsedRealtime();
-        // 回声窗一次性：只吞自己写表触发的第一条回报。旧实现整窗都吞，
-        // 失败的推送会把之后 8 秒内真实的表端开关全吞掉（手表→手机不灵敏的根因）。
+        // 回声窗一次性：只吞自己写表触发的第一条回报，后续真实开关照常处理。
         if (fbExpectedWatch == state && now <= fbWatchEchoUntil) {
             fbExpectedWatch = FB_NOT_SET;
             return new Bundle();

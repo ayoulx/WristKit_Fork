@@ -1210,17 +1210,56 @@ object ConfigStore {
             Process.killProcess(Process.myPid())
             return@withContext true to "正在重启运动健康…"
         }
+        // 只拉起 :PhoneService，不打开宿主界面；界面精简在用户自己打开时才生效。
+        val before = readAutoRotate(context)
         val script = """
             P=${'$'}(pidof $HOST_PKG 2>/dev/null)
             am force-stop $HOST_PKG >/dev/null 2>&1
-            monkey -p $HOST_PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || am start -n $HOST_PKG/.MainActivity >/dev/null 2>&1
+            am startservice -n $HOST_PKG/com.huawei.hwservicesmgr.PhoneService >/dev/null 2>&1
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              if pidof $HOST_PKG >/dev/null 2>&1; then break; fi
+              sleep 0.3
+            done
+            if ! pidof $HOST_PKG >/dev/null 2>&1; then
+              am start-foreground-service -n $HOST_PKG/com.huawei.hwservicesmgr.PhoneService >/dev/null 2>&1
+              sleep 1
+            fi
+            if ! pidof $HOST_PKG >/dev/null 2>&1; then
+              monkey -p $HOST_PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+            fi
             if [ -n "${'$'}P" ]; then echo "RESTARTED"; else echo "STARTED"; fi
         """.trimIndent()
         val out = runRoot(script)
-        when {
+        val after = readAutoRotate(context)
+        recordRotateWatch(context, before, after)
+        val rotateNote = if (before >= 0 && after >= 0 && before != after) {
+            "（自动旋转被改动：${if (before == 1) "开" else "关"} → ${if (after == 1) "开" else "关"}）"
+        } else {
+            ""
+        }
+        return@withContext when {
             out == null -> false to "未取得 Root 权限，请手动强行停止并重开华为运动健康"
-            out.contains("RESTARTED") -> true to "已重启华为运动健康，界面与联动配置已生效"
-            else -> true to "运动健康此前未在后台运行，已启动并加载最新配置"
+            out.contains("RESTARTED") -> true to "已重启华为运动健康的联动进程，无界面拉起$rotateNote"
+            else -> true to "运动健康此前未在后台运行，已拉起联动进程并加载最新配置$rotateNote"
+        }
+    }
+
+    /** 读系统自动旋转设置：1=开，0=关（方向锁定），-1=未知。 */
+    fun readAutoRotate(context: Context): Int = runCatching {
+        android.provider.Settings.System.getInt(
+            context.contentResolver,
+            android.provider.Settings.System.ACCELEROMETER_ROTATION, -1
+        )
+    }.getOrDefault(-1)
+
+    /** 重启前后的旋转读数落盘，诊断报告引用。 */
+    private fun recordRotateWatch(context: Context, before: Int, after: Int) {
+        runCatching {
+            val dir = File(context.noBackupFilesDir, "huawei_trim")
+            if (!dir.isDirectory && !dir.mkdirs()) return@runCatching
+            File(dir, "rotate_restart.json").writeText(
+                "{\"before\":$before,\"after\":$after,\"at\":${System.currentTimeMillis()}}"
+            )
         }
     }
 

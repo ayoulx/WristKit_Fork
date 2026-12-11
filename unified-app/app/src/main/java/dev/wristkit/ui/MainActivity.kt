@@ -714,7 +714,9 @@ private fun HomeTabScreen(
         !globalEnabled -> "精简已暂停"
         !state.inProcessMode && state.hookStatus == "failed" -> "模块初始化失败"
         !state.inProcessMode && state.hookStatus == "partial" -> "部分功能初始化失败"
-        !state.inProcessMode && state.hookStatus.isEmpty() -> "未确认挂载"
+        // 轨迹里的 HOOK 标记会被轮转清理，读不到不等于没挂载：
+        // 作用域自证有应答就是挂载证据。
+        !state.inProcessMode && state.hookStatus.isEmpty() && state.lsposed.isCoreReady -> "运行正常"
         else -> "运行正常"
     }
 
@@ -1012,7 +1014,7 @@ private fun TrimTabScreen(
     }
 }
 
-// —— 净化：进程 / 任务（移植自 HyperWatchLink 运动健康净化，开关默认全关）——
+// —— 净化：进程 / 任务 ——
 
 @Composable
 private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {

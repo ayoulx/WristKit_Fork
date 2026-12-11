@@ -131,7 +131,7 @@ public final class SleepLinkBridge {
             if (hasFieldOfType(candidate, callback)) return candidate;
         } catch (ClassNotFoundException ignored) {
         }
-        // 按契约扫 DEX（HyperWatchLink 的做法）：「持有回调字段 + 唯一 void(String,int)
+        // 按契约扫 DEX：「持有回调字段 + 唯一 void(String,int)
         // 公开实例方法」。管理类可能被混淆成无意义名字，所以只按包过滤不按类名。
         List<String> candidates = DexClassScanner.filter(
                 DexClassScanner.listClassNames(context), "btproxy");

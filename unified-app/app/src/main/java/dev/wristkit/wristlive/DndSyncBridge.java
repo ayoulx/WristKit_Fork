@@ -413,7 +413,7 @@ public final class DndSyncBridge extends XposedModule {
                 if (method.getDeclaringClass() == Object.class) continue;
                 String name = method.getName().toLowerCase(java.util.Locale.ROOT);
                 // 接收/解析一族绝不能调：onDataReceived 的形状 (int,Device,ero) 与
-                // 发送一致，误调等于本地分发、手表毫无感知（上一轮的假 SENT）。
+                // 发送一致，误调等于本地分发、手表毫无感知。
                 if (name.contains("receive") || name.contains("ondata")
                         || name.contains("parse") || name.contains("read")
                         || name.contains("get") || name.contains("regist")) continue;
