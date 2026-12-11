@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -120,7 +121,12 @@ internal fun LogsPage(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
-                        Text("⌕", fontSize = 19.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Icon(
+                            imageVector = iconSearch(),
+                            contentDescription = "搜索",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     BasicTextField(
                         value = query,
@@ -157,13 +163,23 @@ internal fun LogsPage(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("⌫", fontSize = 17.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Icon(
+                            imageVector = iconDelete(),
+                            contentDescription = "清理日志",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     Box(
                         Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).clickable { onExportFile() },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("↧", fontSize = 19.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Icon(
+                            imageVector = iconFileDownload(),
+                            contentDescription = "导出日志",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -192,12 +208,20 @@ internal fun LogsPage(
                 items(filtered.size) { index -> LogEventCard(filtered[index]) {
                     val event = filtered[index]
                     clipboard.setText(AnnotatedString("${event.fullTime} ${event.code}${event.detail}"))
+                    android.widget.Toast.makeText(context, "已复制该条日志", android.widget.Toast.LENGTH_SHORT).show()
                 } }
             } else {
                 item(key = "detail") {
                     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                         Text(
-                            text = report,
+                            text = remember(report, query) {
+                                val q = query.text.trim()
+                                if (q.isEmpty()) report
+                                else report.lineSequence()
+                                    .filter { it.contains(q, ignoreCase = true) }
+                                    .joinToString("\n")
+                                    .ifBlank { "没有匹配的日志行。" }
+                            },
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurface,
@@ -228,9 +252,9 @@ private fun LogEventCard(event: LogEvent, onCopy: () -> Unit) {
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (event.error) "×" else "i",
+                    text = if (event.error) "E" else "I",
                     color = Color.White,
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
