@@ -142,7 +142,20 @@ internal fun formatDiagnosticReport(
         sdk = android.os.Build.VERSION.SDK_INT,
         brand = android.os.Build.BRAND,
         userId = android.os.Process.myUid() / 100000
-    )
+    ) + run {
+        // 方向锁定排查用：报告里记录系统当前旋转设置（本模块没有写旋转的代码路径）。
+        val rotation = runCatching {
+            android.provider.Settings.System.getInt(
+                context.contentResolver,
+                android.provider.Settings.System.ACCELEROMETER_ROTATION, -1
+            )
+        }.getOrDefault(-1)
+        "自动旋转=" + when (rotation) {
+            1 -> "开启"
+            0 -> "关闭（方向锁定）"
+            else -> "未知"
+        } + "\n"
+    }
 }
 
 private fun formatReportWithSettings(

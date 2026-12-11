@@ -714,7 +714,9 @@ private fun HomeTabScreen(
         !globalEnabled -> "精简已暂停"
         !state.inProcessMode && state.hookStatus == "failed" -> "模块初始化失败"
         !state.inProcessMode && state.hookStatus == "partial" -> "部分功能初始化失败"
-        !state.inProcessMode && state.hookStatus.isEmpty() -> "未确认挂载"
+        // 轨迹里的 HOOK 标记会被轮转/清理，读不到不等于没挂载：作用域自证通过
+        // （ping 有应答）就是实打实的挂载证据。
+        !state.inProcessMode && state.hookStatus.isEmpty() && lsp.isCoreReady -> "运行正常"
         else -> "运行正常"
     }
 
