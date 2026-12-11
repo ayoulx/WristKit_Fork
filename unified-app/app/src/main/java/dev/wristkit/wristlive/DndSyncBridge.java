@@ -188,7 +188,7 @@ public final class DndSyncBridge extends XposedModule {
                     });
         } catch (RuntimeException error) {
             // Provider 可见性受限时手动同步观察器挂不上；勿扰主链路不受影响。
-            LinkageDiagnostics.mark("DND_REQUEST_OBSERVER_UNAVAILABLE");
+            LinkageDiagnostics.mark("DND_OBSERVER_OPTIONAL_OFF");
             Log.w(TAG, "Could not observe manual DND sync requests", error);
             return;
         }

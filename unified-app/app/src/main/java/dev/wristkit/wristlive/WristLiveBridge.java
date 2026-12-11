@@ -109,7 +109,7 @@ public final class WristLiveBridge extends XposedModule {
                                 SourceSettings.LINKAGE_URI, false, settingsObserver);
                     } catch (RuntimeException error) {
                         settingsObserver = null;
-                        LinkageDiagnostics.mark("LIVE_CONFIG_OBSERVER_UNAVAILABLE");
+                        LinkageDiagnostics.mark("LIVE_OBSERVER_OPTIONAL_OFF");
                         Log.w(TAG, "Could not observe linkage config URI", error);
                     }
                     // 界面侧广播推送配置（Provider 不可达时的主通道），
