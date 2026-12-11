@@ -1442,6 +1442,30 @@ object ConfigStore {
         }
     }
 
+    /** 勿扰联动记录历史（新在前，最多 20 条；兼容旧单对象格式）。 */
+    suspend fun readDndRecordHistory(context: Context): List<Triple<String, Long, Int>> =
+        withContext(Dispatchers.IO) {
+            val raw = runRoot("cat /data/data/com.huawei.health/no_backup/huawei_trim/dnd_record.json 2>/dev/null")
+                ?: return@withContext emptyList()
+            try {
+                val text = raw.trim()
+                val items = mutableListOf<Triple<String, Long, Int>>()
+                if (text.startsWith("[")) {
+                    val array = org.json.JSONArray(text)
+                    for (i in 0 until array.length()) {
+                        val obj = array.getJSONObject(i)
+                        items.add(Triple(obj.getString("direction"), obj.getLong("time"), obj.getInt("state")))
+                    }
+                } else if (text.startsWith("{")) {
+                    val obj = org.json.JSONObject(text)
+                    items.add(Triple(obj.getString("direction"), obj.getLong("time"), obj.getInt("state")))
+                }
+                items
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
     /**
      * 清理运行日志：模块自身的 trace/diagnostic 日志直接删；
      * 宿主（华为运动健康 / 时钟 / 通知管理）侧的日志走 root 删。

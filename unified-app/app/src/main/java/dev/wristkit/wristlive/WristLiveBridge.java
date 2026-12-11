@@ -92,6 +92,8 @@ public final class WristLiveBridge extends XposedModule {
                     detachListener();
                     currentListener = (NotificationListenerService) chain.getThisObject();
                     LinkageDiagnostics.mark("LIVE_LISTENER_CONNECTED");
+                    // :DaemonService 守护 :PhoneService（宿主保活）。
+                    dev.wristkit.wristlink.KeepAliveBridge.install(currentListener);
                     settingsObserver = new ContentObserver(main) {
                         @Override public void onChange(boolean selfChange) {
                             if (currentListener == null) return;

@@ -681,8 +681,46 @@ public final class DndSyncBridge extends XposedModule {
         } catch (ReflectiveOperationException error) {
             Log.w(TAG, "Watch home DND observer unavailable", error);
         }
+        installSilentPushHook();
         LinkageDiagnostics.mark("DND_READY");
         Log.i(TAG, "Watch DND report observers ready");
+    }
+
+    /**
+     * 「手机勿扰时手表静默收通知」（WatchLink 作者的下位替代方案：
+     * 华为没预留手表勿扰写入接口，改为手机勿扰期间推表通知静音）。
+     *
+     * <p>拦截宿主进程的 sendBroadcast：凡带 data_extra_reminder_status 的
+     * 推表通知（com.huawei.bone.ACTION_NOTIFICATION_PUSH），手机勿扰开启时
+     * 把提醒位清零（0=不响铃不振动，通知本体照常送达）。</p>
+     */
+    private void installSilentPushHook() {
+        try {
+            Class<?> wrapper = Class.forName("android.content.ContextWrapper", false, loader);
+            Method send = wrapper.getDeclaredMethod("sendBroadcast", Intent.class);
+            hook(send).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object[] args = chain.getArgs().toArray();
+                        if (args[0] instanceof Intent intent
+                                && "com.huawei.bone.ACTION_NOTIFICATION_PUSH".equals(intent.getAction())
+                                && intent.hasExtra("data_extra_reminder_status")) {
+                            try {
+                                Bundle config = call(context, "purge_config", null);
+                                boolean silentPush = config != null && config.getBoolean("dnd_silent_push", true);
+                                if (silentPush && SourceSettings.isPhoneDndActive(context)) {
+                                    intent.putExtra("data_extra_reminder_status", 0);
+                                    LinkageDiagnostics.mark("DND_SILENT_PUSH");
+                                }
+                            } catch (RuntimeException ignored) {
+                            }
+                        }
+                        return chain.proceed(args);
+                    });
+            LinkageDiagnostics.mark("DND_SILENT_PUSH_HOOK_READY");
+        } catch (Throwable error) {
+            LinkageDiagnostics.failure("DND_SILENT_PUSH_HOOK", error);
+            Log.w(TAG, "Silent push hook failed", error);
+        }
     }
 
     private void installWatchHomeObserver() throws ReflectiveOperationException {

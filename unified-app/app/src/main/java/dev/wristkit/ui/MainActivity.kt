@@ -1015,6 +1015,9 @@ private fun TrimTabScreen(
 @Composable
 private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
     val context = LocalContext.current
+    var keepalive by remember {
+        mutableStateOf(SourceSettings.isKeepalive(context))
+    }
     var releaseMain by remember {
         mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.release_main"))
     }
@@ -1027,6 +1030,15 @@ private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
     ) {
         item {
             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                SuperSwitch(
+                    title = "保活华为运动健康",
+                    summary = "守护 :PhoneService，被杀后自动拉起；与进程净化不冲突（净化只动主界面进程）",
+                    checked = keepalive,
+                    onCheckedChange = {
+                        keepalive = it
+                        SourceSettings.setKeepalive(context, it)
+                    }
+                )
                 SuperSwitch(
                     title = "释放闲置主进程",
                     summary = "后台空闲时自动释放主进程，保留进行中的运动与活跃服务",

@@ -101,7 +101,7 @@ internal fun MiuixBlueTabRow(
     LazyRow(
         modifier = modifier,
         state = listState,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         itemsIndexed(tabs) { index, label ->
             val selected = index == selectedIndex
@@ -113,7 +113,7 @@ internal fun MiuixBlueTabRow(
                         else Color.Transparent
                     )
                     .clickable { onSelected(index) }
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = label,

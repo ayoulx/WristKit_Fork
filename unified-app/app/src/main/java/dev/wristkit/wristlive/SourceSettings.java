@@ -212,6 +212,8 @@ public final class SourceSettings extends ContentProvider {
             config.putBoolean("purge.throttle_periodic", getPurgeSwitch(context, "purge.throttle_periodic"));
             config.putInt("purge.cloud_hours", getPurgeHours(context, "purge.cloud_hours", 6));
             config.putInt("purge.token_hours", getPurgeHours(context, "purge.token_hours", 1));
+            config.putBoolean("dnd_silent_push", isDndSilentPush(context));
+            config.putBoolean("host_keepalive", isKeepalive(context));
             java.util.ArrayList<String> enabledPackages = new java.util.ArrayList<>();
             java.util.ArrayList<Integer> categories = new java.util.ArrayList<>();
             java.util.ArrayList<String> disabledPackages = new java.util.ArrayList<>();
@@ -374,13 +376,30 @@ public final class SourceSettings extends ContentProvider {
             java.io.File dir = new java.io.File(app.getNoBackupFilesDir(), "huawei_trim");
             if (!dir.isDirectory() && !dir.mkdirs()) return;
             java.io.File file = new java.io.File(dir, "dnd_record.json");
-            org.json.JSONObject json = new org.json.JSONObject();
-            json.put("direction", direction);
-            json.put("time", now);
-            json.put("state", state);
+            // 历史数组（新条目在前，保留 20 条）；兼容旧的单对象格式。
+            org.json.JSONArray history = new org.json.JSONArray();
+            if (file.isFile()) {
+                String old = new String(java.nio.file.Files.readAllBytes(file.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8).trim();
+                try {
+                    if (old.startsWith("[")) {
+                        history = new org.json.JSONArray(old);
+                    } else if (old.startsWith("{")) {
+                        history.put(new org.json.JSONObject(old));
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("direction", direction);
+            entry.put("time", now);
+            entry.put("state", state);
+            org.json.JSONArray merged = new org.json.JSONArray();
+            merged.put(entry);
+            for (int i = 0; i < history.length() && i < 19; i++) merged.put(history.get(i));
             java.io.Writer writer = new java.io.FileWriter(file, false);
             try {
-                writer.write(json.toString());
+                writer.write(merged.toString());
             } finally {
                 writer.close();
             }
@@ -470,6 +489,8 @@ public final class SourceSettings extends ContentProvider {
                 }
                 out.putInt("purge.cloud_hours", cache.getInt("purge.cloud_hours", 6));
                 out.putInt("purge.token_hours", cache.getInt("purge.token_hours", 1));
+                out.putBoolean("dnd_silent_push", cache.getBoolean("dnd_silent_push", true));
+                out.putBoolean("host_keepalive", cache.getBoolean("host_keepalive", true));
                 return out;
             }
             case "dnd_status": {
@@ -570,6 +591,24 @@ public final class SourceSettings extends ContentProvider {
 
     public static boolean isCalendarAlarmEnabled(Context context) {
         return prefs(context).getBoolean("calendar.alarm_enabled", false);
+    }
+
+    public static boolean isDndSilentPush(Context context) {
+        return prefs(context).getBoolean("dnd.silent_push", true);
+    }
+
+    public static void setDndSilentPush(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("dnd.silent_push", enabled).apply();
+        publish(context);
+    }
+
+    public static boolean isKeepalive(Context context) {
+        return prefs(context).getBoolean("host.keepalive", true);
+    }
+
+    public static void setKeepalive(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean("host.keepalive", enabled).apply();
+        publish(context);
     }
 
     // —— 运动健康净化（purge.*）——

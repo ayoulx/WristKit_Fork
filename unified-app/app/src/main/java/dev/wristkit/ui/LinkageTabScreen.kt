@@ -554,6 +554,7 @@ private fun DndSyncSubTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var dndMode by remember { mutableIntStateOf(SourceSettings.getDndMode(context)) }
+    var silentPush by remember { mutableStateOf(SourceSettings.isDndSilentPush(context)) }
     var phoneDndOn by remember { mutableStateOf(SourceSettings.isPhoneDndActive(context)) }
     var policyGranted by remember { mutableStateOf(SourceSettings.hasDndPolicyAccess(context)) }
     var lastDir by remember { mutableStateOf(SourceSettings.getLastDndSyncDir(context)) }
@@ -562,9 +563,19 @@ private fun DndSyncSubTab(
     var status by remember { mutableStateOf(SourceSettings.getDndStatus(context)) }
     var passApps by remember { mutableStateOf(SourceSettings.getDndPassApps(context)) }
     var showPassPicker by remember { mutableStateOf(false) }
+    var showRecords by remember { mutableStateOf(false) }
+    var recordHistory by remember { mutableStateOf(listOf<Triple<String, Long, Int>>()) }
 
     val refreshLocal: () -> Unit = {
         dndMode = SourceSettings.getDndMode(context)
+        // 手机→手表方向不再支持：历史配置里带该位的自动纠偏到手表→手机。
+        if (dndMode == SourceSettings.DND_PHONE_TO_WATCH
+            || dndMode == SourceSettings.DND_BIDIRECTIONAL
+        ) {
+            SourceSettings.setDndMode(context, SourceSettings.DND_WATCH_TO_PHONE)
+            dndMode = SourceSettings.DND_WATCH_TO_PHONE
+        }
+        silentPush = SourceSettings.isDndSilentPush(context)
         phoneDndOn = SourceSettings.isPhoneDndActive(context)
         policyGranted = SourceSettings.hasDndPolicyAccess(context)
         lastDir = SourceSettings.getLastDndSyncDir(context)
@@ -680,22 +691,18 @@ private fun DndSyncSubTab(
                 )
                 SuperSwitch(
                     title = "手机同步勿扰至手表",
-                    summary = "手机进入勿扰，手表跟随",
-                    checked = dndMode == SourceSettings.DND_PHONE_TO_WATCH
-                            || dndMode == SourceSettings.DND_BIDIRECTIONAL,
-                    onCheckedChange = { checked ->
-                        SourceSettings.setDndMode(
-                            context,
-                            when {
-                                checked && dndMode == SourceSettings.DND_WATCH_TO_PHONE ->
-                                    SourceSettings.DND_BIDIRECTIONAL
-                                checked -> SourceSettings.DND_PHONE_TO_WATCH
-                                dndMode == SourceSettings.DND_BIDIRECTIONAL ->
-                                    SourceSettings.DND_WATCH_TO_PHONE
-                                else -> SourceSettings.DND_OFF
-                            }
-                        )
-                        refreshLocal()
+                    summary = "华为未预留手表勿扰写入接口，已由下方『勿扰时手表静默收通知』替代",
+                    enabled = false,
+                    checked = false,
+                    onCheckedChange = {}
+                )
+                SuperSwitch(
+                    title = "勿扰时手表静默收通知",
+                    summary = "手机勿扰期间通知照常推到手表，但不响铃不振动（WatchLink 作者的替代方案）",
+                    checked = silentPush,
+                    onCheckedChange = {
+                        silentPush = it
+                        SourceSettings.setDndSilentPush(context, it)
                     }
                 )
                 SuperArrow(
@@ -722,6 +729,15 @@ private fun DndSyncSubTab(
                 }
                 BasicComponent(
                     title = "最近联动记录",
+                    summary = "点击展开/收起历史",
+                    onClick = {
+                        showRecords = !showRecords
+                        if (showRecords) {
+                            scope.launch {
+                                recordHistory = ConfigStore.readDndRecordHistory(context)
+                            }
+                        }
+                    },
                     endActions = {
                         Text(
                             text = lastSyncText,
@@ -730,6 +746,28 @@ private fun DndSyncSubTab(
                         )
                     }
                 )
+                if (showRecords) {
+                    if (recordHistory.isEmpty()) {
+                        Text(
+                            text = "暂无历史记录",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    } else {
+                        recordHistory.forEach { (direction, time, state) ->
+                            val dirText = if (direction == "watch_to_phone") "手表 → 手机" else "手机 → 手表"
+                            val stateText = if (state == 1) "开启" else "关闭"
+                            val ts = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(time))
+                            Text(
+                                text = "$ts　$dirText　$stateText",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
             }
             Spacer(Modifier.height(12.dp))
             if (showPassPicker) {
