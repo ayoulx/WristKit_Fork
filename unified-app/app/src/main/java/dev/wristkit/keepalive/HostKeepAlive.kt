@@ -56,29 +56,48 @@ object HostKeepAlive {
     }
 
     private fun checkAndRevive(context: Context) {
-        if (hostAlive()) return
+        // 只认 :PhoneService：主进程活着不代表联动活着——划卡后系统常把主进程
+        // 带回来而服务进程仍死着，此前这里被主进程误导而误判「无需救援」。
+        if (serviceAlive()) {
+            recordCheck(context, "ok")
+            return
+        }
         val started = runRoot("am startservice -n $PHONE_SERVICE")
-        if (waitAlive()) {
-            LinkageDiagnostics.mark("KEEPALIVE_APP_REVIVED")
+        if (waitService()) {
+            recordCheck(context, "revived")
             return
         }
         val foreground = runRoot("am start-foreground-service -n $PHONE_SERVICE")
-        if (waitAlive()) {
-            LinkageDiagnostics.mark("KEEPALIVE_APP_REVIVED_FG")
+        if (waitService()) {
+            recordCheck(context, "revived-fg")
             return
         }
-        LinkageDiagnostics.detail("KEEPALIVE_APP_FAILED", "start=$started fg=$foreground")
+        recordCheck(context, "failed")
     }
 
-    private fun hostAlive(): Boolean =
-        runRoot("pidof $HOST").isNullOrBlank().not()
+    private fun serviceAlive(): Boolean {
+        val ps = runRoot("ps -A -o NAME 2>/dev/null | grep -F '$HOST:PhoneService'")
+        if (!ps.isNullOrBlank()) return true
+        val pid = runRoot("pidof '$HOST:PhoneService' 2>/dev/null")
+        return !pid.isNullOrBlank() && pid.contains(Regex("[0-9]"))
+    }
 
-    private fun waitAlive(): Boolean {
+    private fun waitService(): Boolean {
         repeat(6) {
             Thread.sleep(400)
-            if (hostAlive()) return true
+            if (serviceAlive()) return true
         }
         return false
+    }
+
+    private fun recordCheck(context: Context, status: String) {
+        runCatching {
+            val dir = java.io.File(context.noBackupFilesDir, "huawei_trim")
+            if (!dir.isDirectory && !dir.mkdirs()) return@runCatching
+            java.io.File(dir, "keepalive.txt").writeText(
+                "status=$status at=${System.currentTimeMillis()}"
+            )
+        }
     }
 
     private fun runRoot(command: String): String? {

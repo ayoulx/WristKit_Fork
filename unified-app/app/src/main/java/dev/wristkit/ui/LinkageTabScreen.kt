@@ -190,7 +190,7 @@ private fun AlarmLinkageSubTab(
         modifier = scrollModifier.fillMaxSize().overScrollVertical(),
         contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 12.dp + bottomPadding)
     ) {
-        item { SmallTitle(text = "闹钟同步") }
+        item { SmallTitle(text = "闹钟同步", insideMargin = PaddingValues(start = 0.dp)) }
         item {
             Card(Modifier.fillMaxWidth()) {
                 SuperSwitch(

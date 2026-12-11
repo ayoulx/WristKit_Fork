@@ -142,29 +142,7 @@ internal fun formatDiagnosticReport(
         sdk = android.os.Build.VERSION.SDK_INT,
         brand = android.os.Build.BRAND,
         userId = android.os.Process.myUid() / 100000
-    ) + run {
-        val rotation = runCatching {
-            android.provider.Settings.System.getInt(
-                context.contentResolver,
-                android.provider.Settings.System.ACCELEROMETER_ROTATION, -1
-            )
-        }.getOrDefault(-1)
-        val now0 = "自动旋转=" + when (rotation) {
-            1 -> "开启"
-            0 -> "关闭（方向锁定）"
-            else -> "未知"
-        }
-        val history = runCatching {
-            val file = java.io.File(java.io.File(context.noBackupFilesDir, "huawei_trim"), "rotate_restart.json")
-            if (!file.isFile) return@runCatching ""
-            val json = org.json.JSONObject(file.readText())
-            val before = json.optInt("before", -1)
-            val after = json.optInt("after", -1)
-            if (before < 0 || after < 0) "" else " 上次重启: " +
-                (if (before == 1) "开" else "关") + "→" + (if (after == 1) "开" else "关")
-        }.getOrDefault("")
-        now0 + history + "\n"
-    }
+    ) + "\n"
 }
 
 private fun formatReportWithSettings(
