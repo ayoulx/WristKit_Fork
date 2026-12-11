@@ -1505,19 +1505,41 @@ object ConfigStore {
             sweep(context.filesDir)
         } catch (_: Throwable) {
         }
-        val rootTargets = listOf(
-            "/data/data/com.huawei.health/no_backup/huawei_trim",
-            "/data/user_de/0/com.huawei.health/no_backup/huawei_trim",
-            "/data/data/com.android.deskclock/no_backup/huawei_trim",
-            "/data/data/com.miui.notification/no_backup/huawei_trim"
-        )
-        val sizes = runRoot(rootTargets.joinToString(" ") { "du -sk $it 2>/dev/null;" }
-            + " true")?.lines()?.sumOf { line -> line.trim().split("\\s+".toRegex()).firstOrNull()?.toIntOrNull() ?: 0 }
-        runRoot("rm -f " + rootTargets.joinToString(" ") { "$it/*.log $it/*.prev" } + " 2>/dev/null; true")
-        freed += (sizes ?: 0) * 1024L
-        count += rootTargets.size
-        if (freed < 1024) "已清理运行日志（不足 1 KB）"
-        else "已清理运行日志，释放 ${if (freed > 1024 * 1024) "%.1f MB".format(freed / 1024.0 / 1024.0) else "${freed / 1024} KB"}"
+        val user = android.os.Process.myUid() / 100000
+        val loaded = load(context)
+        val defaultHost = "/data/user/$user/$HOST_PKG"
+        val hostRoot = loaded.hostDataRoot.takeIf {
+            it == defaultHost || (user == 0 && it == "/data/data/$HOST_PKG")
+        } ?: defaultHost
+        // 和 collectDiagnosticSnapshot 的读取路径逐包对齐，日历进程以前漏掉了。
+        val roots = listOf(
+            hostRoot, "/data/data/$HOST_PKG", "/data/user_de/0/$HOST_PKG",
+            "/data/user/$user/com.android.deskclock", "/data/data/com.android.deskclock",
+            "/data/user/$user/com.miui.notification", "/data/data/com.miui.notification",
+            "/data/user/$user/com.android.calendar", "/data/data/com.android.calendar"
+        ).distinct()
+        val script = buildString {
+            roots.forEach { root ->
+                append("rm -f '$root/no_backup/huawei_trim/'*.log ")
+                append("'$root/no_backup/huawei_trim/'*.prev 2>/dev/null; ")
+            }
+            append("echo CLEAR_DONE; true")
+        }
+        runRoot(script)
+        // 逐包复查残留，清理失败不谎报成功。
+        val remain = runRoot(roots.joinToString(";") {
+            "find '$it/no_backup/huawei_trim' -maxdepth 1 -type f 2>/dev/null"
+        })?.lines()?.filter { it.contains("trace-") || it.endsWith(".log") || it.endsWith(".prev") }
+            .orEmpty()
+        return@withContext if (remain.isNotEmpty()) {
+            "清理未完全生效，仍有 ${remain.size} 个日志文件（可能与进程占用有关）"
+        } else if (freed < 1024) {
+            "已清理全部运行日志（不足 1 KB）"
+        } else {
+            "已清理全部运行日志，释放 " +
+                (if (freed > 1024 * 1024) "%.1f MB".format(freed / 1024.0 / 1024.0)
+                else "${freed / 1024} KB")
+        }
     }
 
     suspend fun collectDiagnosticReport(context: Context): String = withContext(Dispatchers.IO) {

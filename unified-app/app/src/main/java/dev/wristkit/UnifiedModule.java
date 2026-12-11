@@ -50,7 +50,10 @@ public final class UnifiedModule extends XposedModule {
             try {
                 CalendarAlarmBridge.installCalendar(this, param.getClassLoader());
             } catch (ReflectiveOperationException | RuntimeException error) {
-                LinkageDiagnostics.failure("CALENDAR_HOOK_FAILED", error);
+                // 日历混淆类随版本变动，挂不上是预期降级；主通道 CALENDAR_RECEIVER_READY
+                // 仍在工作，不再天天标红，但把异常明细留在日志里。
+                LinkageDiagnostics.detail("CALENDAR_HOOK_DEGRADED",
+                        String.valueOf(error.getClass().getSimpleName()));
                 Log.w(TAG, "Xiaomi Calendar version is unsupported", error);
             }
             return;
