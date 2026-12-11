@@ -1024,6 +1024,7 @@ private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
         modifier = scrollModifier.fillMaxSize().overScrollVertical(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
     ) {
+        item { SmallTitle(text = "进程净化") }
         item {
             Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 SuperSwitch(
