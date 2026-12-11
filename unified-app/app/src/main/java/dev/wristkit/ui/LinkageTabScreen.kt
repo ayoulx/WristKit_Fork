@@ -505,7 +505,7 @@ internal fun SuperIslandSourcesSubPage(
                     } else {
                         filteredSources.forEach { src ->
                             val summary = buildString {
-                                val category = categoryBadge(src.categories)
+                                val category = categoryBadge(src.categories, src.pkg)
                                 if (category.isNotEmpty()) append(category).append(" · ")
                                 append(src.pkg)
                             }
@@ -544,6 +544,7 @@ private fun DndSyncSubTab(
     var lastState by remember { mutableIntStateOf(SourceSettings.getLastDndSyncState(context)) }
     var status by remember { mutableStateOf(SourceSettings.getDndStatus(context)) }
     var passApps by remember { mutableStateOf(SourceSettings.getDndPassApps(context)) }
+    var recordCount by remember { mutableIntStateOf(-1) }
     var showPassPicker by remember { mutableStateOf(false) }
     var showRecords by remember { mutableStateOf(false) }
     var recordHistory by remember { mutableStateOf(listOf<Triple<String, Long, Int>>()) }
@@ -558,6 +559,7 @@ private fun DndSyncSubTab(
         }
         silentPush = SourceSettings.isDndSilentPush(context)
         phoneDndOn = SourceSettings.isPhoneDndActive(context)
+        scope.launch { recordCount = ConfigStore.readDndRecordHistory(context).size }
         policyGranted = SourceSettings.hasDndPolicyAccess(context)
         lastDir = SourceSettings.getLastDndSyncDir(context)
         lastTime = SourceSettings.getLastDndSyncTime(context)
@@ -589,7 +591,11 @@ private fun DndSyncSubTab(
         "phone_failed" -> "手机系统未应用手表的勿扰状态"
         else -> ""
     }
-    val lastSyncText = remember(lastDir, lastTime, lastState) {
+    val lastSyncText = remember(recordCount) {
+        if (recordCount > 0) "${recordCount} 条" else "暂无记录"
+    }
+    @Suppress("UNUSED_VARIABLE")
+    val lastSyncLegacy = remember(lastDir, lastTime, lastState) {
         if (lastTime <= 0L || lastDir.isEmpty()) "暂无记录"
         else {
             val stateText = if (lastState == 1) "开启" else "关闭"
@@ -678,7 +684,7 @@ private fun DndSyncSubTab(
                 )
                 SuperSwitch(
                     title = "勿扰时手表静默收通知",
-                    summary = "手机勿扰期间通知照常推到手表，但不响铃不振动（WatchLink 作者的替代方案）",
+                    summary = "手机勿扰期间通知照常推到手表，但不响铃不振动",
                     checked = silentPush,
                     onCheckedChange = {
                         silentPush = it
@@ -845,9 +851,9 @@ private fun DndPassPickerDialog(
     }
 }
 
-private fun categoryBadge(categories: Int): String {
+private fun categoryBadge(categories: Int, pkg: String = ""): String {
     val parts = mutableListOf<String>()
-    if ((categories and SourceSettings.MEDIA) != 0) parts.add("媒体")
+    if ((categories and SourceSettings.MEDIA) != 0 || SourceSettings.isKnownMedia(pkg)) parts.add("媒体")
     if ((categories and SourceSettings.CALL) != 0) parts.add("通话")
     return parts.joinToString(" · ")
 }

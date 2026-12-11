@@ -1579,6 +1579,9 @@ final class XiaomiLiveRelay {
         String value = business == null ? "" : business.toLowerCase(Locale.ROOT);
         String content = title + " " + body;
 
+        // 手表实况窗只有四种图标（DELIVERY/TAXI/PICK_UP/QUEUE，其它被丢弃）。
+        // 媒体播放落 QUEUE（进度/时间语义），不再默认骑手。
+        if (media || SourceSettings.isKnownMedia(source)) return "QUEUE";
         if ("com.sdu.didi.psnger".equals(source)
                 || "com.t3go.passenger".equals(source)
                 || "cn.caocaokeji.user".equals(source)
@@ -1610,14 +1613,14 @@ final class XiaomiLiveRelay {
                 || "com.baidu.BaiduMap".equals(source)
                 || "com.tencent.map".equals(source)
                 || value.contains("navi") || value.contains("map")) {
-            return "DELIVERY";
+            return "TAXI";
         }
         if (value.contains("queue") || content.contains("排队") || content.contains("取餐") || content.contains("制作中")) {
             return "QUEUE";
         }
         if (value.contains("timer") || value.contains("countdown")
                 || content.contains("倒计时") || content.contains("计时")) {
-            return "DELIVERY";
+            return "QUEUE";
         }
         if (value.contains("score") || value.contains("sport")) {
             return "SCORE";

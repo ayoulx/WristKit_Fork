@@ -1044,17 +1044,6 @@ private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
                     }
                 )
             }
-            Spacer(Modifier.height(12.dp))
-            SmallTitle(text = "说明")
-            SectionCard {
-                Text(
-                    text = "后台仅保留 :PhoneService 与 :DaemonService（手表同步与通知监听）。" +
-                        "修改开关后需停止运动健康生效（建议重启手机）。" +
-                        "宿主基线 17.0.10.330，其他版本按接口逐项检查兼容。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-            }
         }
     }
 }
@@ -1141,16 +1130,6 @@ private fun PurgeTaskTab(scrollModifier: Modifier, bottomPadding: Dp) {
                         }
                     )
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            SmallTitle(text = "说明")
-            SectionCard {
-                Text(
-                    text = "「关闭监控与启动冗余」聚合三项：性能/ANR 监控、遥测上报、" +
-                        "推送与广告 SDK 预热。周期任务的云同步/账号刷新间隔点按循环调整（1–12 小时）。",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
             }
         }
     }
@@ -1551,7 +1530,7 @@ private fun SettingsTabScreen(
             SettingsGroup("诊断与支持") {
                 SuperArrow(
                     title = if (checkingHealth) "正在体检…" else "一键体检并导出",
-                    summary = "检查界面精简和手表联动，自动保存报告",
+                    summary = "检查应用净化和手表联动，自动保存报告",
                     enabled = !checkingHealth,
                     startAction = { PreferenceIcon(iconShieldOutline()) },
                     onClick = onRunHealthCheck
@@ -1780,8 +1759,6 @@ private fun AboutSubPage(onBack: () -> Unit) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     SuperArrow(title = "项目仓库", startAction = { PreferenceIcon(iconGithubMono()) },
                         onClick = { openProjectLink(context, "") })
-                    SuperArrow(title = "版本与更新", onClick = { openProjectLink(context, "/releases") })
-                    SuperArrow(title = "问题反馈与权利联系", onClick = { openProjectLink(context, "/issues/new") })
                 }
             }
             item {

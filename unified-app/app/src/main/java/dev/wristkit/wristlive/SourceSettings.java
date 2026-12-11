@@ -489,6 +489,16 @@ public final class SourceSettings extends ContentProvider {
         return prefs(context).getBoolean("calendar.alarm_enabled", false);
     }
 
+    /** 常见媒体播放器：MIUI 通知目录可能漏标，判定与展示双处兜底。 */
+    private static final java.util.Set<String> KNOWN_MEDIA = new java.util.HashSet<>(java.util.Arrays.asList(
+            "com.luna.music", "com.tencent.qqmusic", "com.netease.cloudmusic",
+            "cn.kuwo.player", "com.kugou.android", "com.xiaomi.music",
+            "com.miui.player", "fm.xiami.main", "com.smartisan.music"));
+
+    public static boolean isKnownMedia(String pkg) {
+        return pkg != null && KNOWN_MEDIA.contains(pkg);
+    }
+
     public static boolean isDndSilentPush(Context context) {
         return prefs(context).getBoolean("dnd.silent_push", true);
     }

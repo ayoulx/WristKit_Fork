@@ -110,7 +110,7 @@ object ConfigStore {
     const val APP_VERSION_NAME = dev.wristkit.BuildConfig.VERSION_NAME
     const val APP_VERSION_CODE = dev.wristkit.BuildConfig.VERSION_CODE
     const val TARGET_HOST_VERSION = "17.0.10.330"
-    const val GITHUB_URL = "https://github.com/huyj26/WristTrim"
+    const val GITHUB_URL = "https://github.com/ayoulx/WristKit_Fork"
     private const val TARGET_HOST_CODE = "1700010330"
     private const val HOST_PKG = "com.huawei.health"
 

@@ -41,6 +41,19 @@ private val glassIcons = intArrayOf(
     R.drawable.wristtrim_nav_watch, R.drawable.wristtrim_nav_settings
 )
 
+/** 宿主内直连时 context 属于宿主，R.drawable 会解析到宿主资源表而落空——用模块包上下文取。 */
+private fun moduleDrawable(context: Context, resId: Int): android.graphics.drawable.Drawable? = runCatching {
+    val res = if (context.packageName == "dev.wristkit") {
+        context.resources
+    } else {
+        context.createPackageContext(
+            "dev.wristkit",
+            Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY
+        ).resources
+    }
+    res.getDrawable(resId, context.theme)
+}.getOrNull()
+
 private class GlassTabs(context: Context, val pages: List<Int>) : FrameLayout(context) {
     val bar = LiquidGlassBarView(context)
     private val entries: List<LinearLayout>
@@ -65,7 +78,7 @@ private class GlassTabs(context: Context, val pages: List<Int>) : FrameLayout(co
                 contentDescription = label
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 addView(ImageView(context).apply {
-                    setImageResource(glassIcons[page])
+                    moduleDrawable(context, glassIcons[page])?.let { setImageDrawable(it) }
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(dp(24), dp(24)))
                 addView(TextView(context).apply {
