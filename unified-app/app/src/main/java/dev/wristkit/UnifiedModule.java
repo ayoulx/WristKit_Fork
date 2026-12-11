@@ -29,6 +29,13 @@ public final class UnifiedModule extends XposedModule {
         loadedParam = param;
         processName = param.getProcessName();
         LinkageDiagnostics.install(this, processName);
+        try {
+            android.content.pm.ApplicationInfo info = getModuleApplicationInfo();
+            if (info != null && info.sourceDir != null) {
+                dev.wristkit.ui.InAppMiuixHost.setModuleApkPath(info.sourceDir);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override

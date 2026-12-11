@@ -550,7 +550,18 @@ fun AssistantApp(
                             },
                             onOpenStandalone = if (hostSettings && InAppMiuixHost.isLsposedHost()) ({
                                 runCatching { InAppMiuixHost.openStandaloneSettings(context) }.onFailure {
-                                    Toast.makeText(context, "未安装腕刻独立模块", Toast.LENGTH_SHORT).show()
+                                    // 隐藏应用列表等会挡住包可见性，改用 Root 直接拉起。
+                                    val started = runCatching {
+                                        val process = ProcessBuilder(
+                                            "su", "-c",
+                                            "am start -n dev.wristkit/dev.wristkit.ui.MainActivity"
+                                        ).redirectErrorStream(true).start()
+                                        process.waitFor()
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!started) {
+                                        Toast.makeText(context, "无法打开独立腕刻", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }) else null,
                             state = state,

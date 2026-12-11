@@ -42,17 +42,19 @@ private val glassIcons = intArrayOf(
 )
 
 /** 宿主内直连时 context 属于宿主，R.drawable 会解析到宿主资源表而落空——用模块包上下文取。 */
-private fun moduleDrawable(context: Context, resId: Int): android.graphics.drawable.Drawable? = runCatching {
-    val res = if (context.packageName == "dev.wristkit") {
-        context.resources
-    } else {
+private fun moduleDrawable(context: Context, resId: Int): android.graphics.drawable.Drawable? {
+    if (context.packageName == "dev.wristkit") {
+        return runCatching { context.getDrawable(resId) }.getOrNull()
+    }
+    return runCatching {
+        InAppMiuixHost.moduleResources(context)?.getDrawable(resId)
+    }.getOrNull() ?: runCatching {
         context.createPackageContext(
             "dev.wristkit",
             Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY
-        ).resources
-    }
-    res.getDrawable(resId, context.theme)
-}.getOrNull()
+        ).resources.getDrawable(resId)
+    }.getOrNull()
+}
 
 private class GlassTabs(context: Context, val pages: List<Int>) : FrameLayout(context) {
     val bar = LiquidGlassBarView(context)

@@ -47,6 +47,19 @@ object InAppMiuixHost {
         moduleApkPath = path
     }
 
+    /** 宿主内取模块自身资源（R.drawable 等在宿主上下文会解析落空）。 */
+    @JvmStatic
+    fun moduleResources(context: Context): android.content.res.Resources? {
+        val path = moduleApkPath ?: return null
+        return runCatching {
+            val info = android.content.pm.ApplicationInfo()
+            info.packageName = "dev.wristkit"
+            info.sourceDir = path
+            info.publicSourceDir = path
+            context.packageManager.getResourcesForApplication(info)
+        }.getOrNull()
+    }
+
     fun loadAppLogo(): Bitmap? {
         InAppMiuixHost::class.java.classLoader?.getResourceAsStream(LOGO_PATH)?.use {
             BitmapFactory.decodeStream(it)?.let { logo -> return logo }
