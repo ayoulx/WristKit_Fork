@@ -714,9 +714,7 @@ private fun HomeTabScreen(
         !globalEnabled -> "精简已暂停"
         !state.inProcessMode && state.hookStatus == "failed" -> "模块初始化失败"
         !state.inProcessMode && state.hookStatus == "partial" -> "部分功能初始化失败"
-        // 轨迹里的 HOOK 标记会被轮转/清理，读不到不等于没挂载：作用域自证通过
-        // （ping 有应答）就是实打实的挂载证据。
-        !state.inProcessMode && state.hookStatus.isEmpty() && lsp.isCoreReady -> "运行正常"
+        !state.inProcessMode && state.hookStatus.isEmpty() -> "未确认挂载"
         else -> "运行正常"
     }
 
@@ -743,20 +741,17 @@ private fun HomeTabScreen(
         contentPadding = pageContentPadding(insets),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "hero") {
-            CompactStatusCard(
-                ok = coreReady && globalEnabled,
+        item {
+            WristStatusHeroCard(
+                ready = coreReady && globalEnabled,
                 title = heroTitle,
-                meta = buildString {
-                    append(heroSubtitle)
-                    append(" · 应用 ")
-                    append(ConfigStore.APP_VERSION_NAME)
-                },
+                subtitle = heroSubtitle,
+                bottomCaption = heroBottom,
                 onClick = onOpenGuide
             )
         }
 
-        item(key = "status_card") {
+        item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 SuperSwitch(
                     title = "启用模块",
@@ -769,10 +764,19 @@ private fun HomeTabScreen(
                     enabled = state.canWrite,
                     onCheckedChange = { onSetTargets(listOf(globalTarget), it) }
                 )
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    ThinDivider()
-                    StatusDotRow(
-                        title = if (state.inProcessMode) "宿主内置直连模式" else "Root 权限",
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HomeDocksBanner(
+                        title = when {
+                            state.inProcessMode -> "宿主内置直连模式"
+                            state.rootAvailable -> "已获得 Root 权限"
+                            else -> "未获得 Root 权限"
+                        },
                         detail = when {
                             state.inProcessMode -> "进程内直连可直接保存生效"
                             state.rootAvailable -> "支持写入配置并重启运动健康生效"
@@ -782,14 +786,15 @@ private fun HomeTabScreen(
                         actionLabel = if (state.canWrite) null else "重新检测",
                         onAction = if (state.canWrite) null else onRefresh
                     )
+
                     if (!state.inProcessMode) {
-                        ThinDivider()
-                        StatusDotRow(
-                            title = if (lsp.isCoreReady) "LSPosed 作用域" else lsp.headline,
+                        val sourceScopeName = "通知管理"
+                        HomeDocksBanner(
+                            title = if (lsp.isCoreReady) "已勾选 LSPosed 作用域" else lsp.headline,
                             detail = if (lsp.isCoreReady) {
                                 buildString {
                                     append("运动健康✓")
-                                    append(if (lsp.scopedNotification) "  通知管理✓" else "  通知管理未勾")
+                                    append(if (lsp.scopedNotification) "  ${sourceScopeName}✓" else "  ${sourceScopeName}未勾")
                                     if (PlatformProfile.supportsAlarmLinkage()) {
                                         append(if (lsp.scopedClock) "  时钟✓" else "  时钟未勾")
                                     }
@@ -804,21 +809,21 @@ private fun HomeTabScreen(
                             }
                         )
                     }
+
                     if (onOpenLinkage != null) {
-                        ThinDivider()
-                        StatusDotRow(
+                        HomeDocksBanner(
                             title = if (permsOk) {
-                                if (PlatformProfile.supportsDndLinkage()) "实况窗与勿扰权限" else "实况窗权限"
-                            } else {
-                                "通知使用权或勿扰权限缺失"
-                            },
+                                if (PlatformProfile.supportsDndLinkage()) "实况窗与勿扰权限已就绪"
+                                else "实况窗权限已就绪"
+                            } else "缺少通知使用权或勿扰权限",
                             detail = if (permsOk) {
-                                if (PlatformProfile.supportsDndLinkage()) "可接收通知，可控制手机勿扰" else "可接收通知，实况窗正常同步"
+                                if (PlatformProfile.supportsDndLinkage()) "华为运动健康可接收通知，助手可控制手机勿扰"
+                                else "华为运动健康可接收通知，实况窗可正常同步"
                             } else {
                                 if (PlatformProfile.supportsDndLinkage()) {
-                                    "实况窗与勿扰联动需要通知使用权及勿扰控制权限"
+                                    "超级岛实况窗与勿扰联动需要通知使用权及勿扰控制权限"
                                 } else {
-                                    "实况窗同步需要开启华为运动健康的通知使用权"
+                                    "超级岛实况窗同步需要开启华为运动健康的通知使用权"
                                 }
                             },
                             ok = permsOk,
@@ -846,48 +851,49 @@ private fun HomeTabScreen(
                         )
                     }
                 }
-            }
-        }
 
-        item(key = "actions") {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ActionButton(
-                    text = if (restartingHealth) "正在重启…" else "重启运动健康（让改动生效）",
-                    primary = true,
-                    enabled = state.canWrite && state.hostInstalled && !restartingHealth,
-                    disabledHint = if (!state.hostInstalled) "未安装华为运动健康" else "请先授予 Root 权限",
-                    onClick = {
-                        scope.launch {
-                            restartingHealth = true
-                            ConfigStore.saveAll(context, state)
-                            val (_, msg) = ConfigStore.restartHealthWithDetail(context)
-                            restartingHealth = false
-                            if (!state.inProcessMode) {
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                )
-                if (onOpenLinkage != null && PlatformProfile.supportsAlarmLinkage()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     ActionButton(
-                        text = if (restartingClock) "正在重启…" else "重启系统时钟（闹钟同步生效）",
-                        enabled = state.rootAvailable && state.deskClockInstalled && !restartingClock,
-                        disabledHint = if (!state.deskClockInstalled) "未检测到系统时钟" else "需要 Root 权限",
+                        text = if (restartingHealth) "正在重启…" else "重启运动健康（让改动生效）",
+                        primary = true,
+                        enabled = state.canWrite && state.hostInstalled && !restartingHealth,
+                        disabledHint = if (!state.hostInstalled) "未安装华为运动健康" else "请先授予 Root 权限",
                         onClick = {
                             scope.launch {
-                                restartingClock = true
-                                val (_, msg) = ConfigStore.restartDeskClockWithDetail()
-                                restartingClock = false
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                restartingHealth = true
+                                ConfigStore.saveAll(context, state)
+                                val (_, msg) = ConfigStore.restartHealthWithDetail(context)
+                                restartingHealth = false
+                                if (!state.inProcessMode) {
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     )
+                    if (onOpenLinkage != null && PlatformProfile.supportsAlarmLinkage()) {
+                        ActionButton(
+                            text = if (restartingClock) "正在重启…" else "重启系统时钟（闹钟同步生效）",
+                            enabled = state.rootAvailable && state.deskClockInstalled && !restartingClock,
+                            disabledHint = if (!state.deskClockInstalled) "未检测到系统时钟" else "需要 Root 权限",
+                            onClick = {
+                                scope.launch {
+                                    restartingClock = true
+                                    val (_, msg) = ConfigStore.restartDeskClockWithDetail()
+                                    restartingClock = false
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
+
         if (onOpenLinkage != null) {
             item(key = "linkage_title") {
                 SmallTitle(
@@ -922,19 +928,506 @@ private fun TrimTabScreen(
     state: UnifiedConfigState,
     onSetTargets: (List<SwitchTarget>, Boolean) -> Unit
 ) {
-    // 净化页已整页重写到 TrimPage.kt（含进程/任务子页）。
-    TrimPageScreen(
-        selectedPage = selectedPage,
-        onSelectPage = onSelectPage,
-        expandedGroups = expandedGroups,
-        state = state,
-        onSetTargets = onSetTargets,
-        scrollModifier = scrollModifier,
-        bottomPadding = insets.calculateBottomPadding()
-    )
+    val pages = remember { listOf("今日", "运动", "设备", "我的", "底栏", "进程", "任务") }
+    val globalEnabled = state.canWrite && (state.layoutSwitches["enabled"] ?: true)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                top = insets.calculateTopPadding() + 6.dp
+            )
+    ) {
+        MiuixBlueTabRow(
+            tabs = pages,
+            selectedIndex = selectedPage,
+            onSelected = onSelectPage,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+
+        when (selectedPage) {
+            0 -> InlineSectionList(
+                sections = ConfigStore.todaySections,
+                scrollModifier = scrollModifier,
+                bottomPadding = insets.calculateBottomPadding(),
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = globalEnabled,
+                onSetTargets = onSetTargets
+            )
+
+            1 -> InlineSportList(
+                scrollModifier = scrollModifier,
+                bottomPadding = insets.calculateBottomPadding(),
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = globalEnabled,
+                onSetTargets = onSetTargets
+            )
+
+            2 -> InlineSectionList(
+                sections = ConfigStore.deviceSections,
+                scrollModifier = scrollModifier,
+                bottomPadding = insets.calculateBottomPadding(),
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = globalEnabled,
+                onSetTargets = onSetTargets
+            )
+
+            3 -> InlineSectionList(
+                sections = ConfigStore.mineSections,
+                scrollModifier = scrollModifier,
+                bottomPadding = insets.calculateBottomPadding(),
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = globalEnabled,
+                onSetTargets = onSetTargets
+            )
+
+            4 -> InlineSectionList(
+                sections = ConfigStore.bottomNavSections,
+                scrollModifier = scrollModifier,
+                bottomPadding = insets.calculateBottomPadding(),
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = globalEnabled,
+                onSetTargets = onSetTargets
+            )
+
+            5 -> PurgeProcessTab(scrollModifier, insets.calculateBottomPadding())
+            6 -> PurgeTaskTab(scrollModifier, insets.calculateBottomPadding())
+            else -> InlineSectionList(
+                sections = ConfigStore.bottomNavSections,
+                scrollModifier = scrollModifier,
+                bottomPadding = insets.calculateBottomPadding(),
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = globalEnabled,
+                onSetTargets = onSetTargets
+            )
+        }
+    }
 }
 
 // —— 净化：进程 / 任务（移植自 HyperWatchLink 运动健康净化，开关默认全关）——
+
+@Composable
+private fun PurgeProcessTab(scrollModifier: Modifier, bottomPadding: Dp) {
+    val context = LocalContext.current
+    var keepalive by remember {
+        mutableStateOf(SourceSettings.isKeepalive(context))
+    }
+    var releaseMain by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.release_main"))
+    }
+    var releaseOnTaskRemoved by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.release_on_task_removed"))
+    }
+    LazyColumn(
+        modifier = scrollModifier.fillMaxSize().overScrollVertical(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
+    ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                SuperSwitch(
+                    title = "保活华为运动健康",
+                    summary = "守护 :PhoneService，被杀后自动拉起；与进程净化不冲突（净化只动主界面进程）",
+                    checked = keepalive,
+                    onCheckedChange = {
+                        keepalive = it
+                        SourceSettings.setKeepalive(context, it)
+                        dev.wristkit.keepalive.HostKeepAlive.schedule(context)
+                    }
+                )
+                SuperSwitch(
+                    title = "释放闲置主进程",
+                    summary = "后台空闲时自动释放主进程，保留进行中的运动与活跃服务",
+                    checked = releaseMain,
+                    onCheckedChange = {
+                        releaseMain = it
+                        SourceSettings.setPurgeSwitch(context, "purge.release_main", it)
+                    }
+                )
+                SuperSwitch(
+                    title = "退后台彻底净化",
+                    summary = "切后台、锁屏或划卡后释放辅助进程；运动记录、固件升级或传输时请保持前台",
+                    checked = releaseOnTaskRemoved,
+                    onCheckedChange = {
+                        releaseOnTaskRemoved = it
+                        SourceSettings.setPurgeSwitch(context, "purge.release_on_task_removed", it)
+                    }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "说明")
+            SectionCard {
+                Text(
+                    text = "后台仅保留 :PhoneService 与 :DaemonService（手表同步与通知监听）。" +
+                        "修改开关后需停止运动健康生效（建议重启手机）。" +
+                        "宿主基线 17.0.10.330，其他版本按接口逐项检查兼容。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PurgeTaskTab(scrollModifier: Modifier, bottomPadding: Dp) {
+    val context = LocalContext.current
+    var disableMonitors by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.disable_monitors"))
+    }
+    var disableTelemetry by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.disable_telemetry"))
+    }
+    var trimSdks by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.trim_startup_sdks"))
+    }
+    var throttlePeriodic by remember {
+        mutableStateOf(SourceSettings.getPurgeSwitch(context, "purge.throttle_periodic"))
+    }
+    var cloudHours by remember {
+        mutableIntStateOf(SourceSettings.getPurgeHours(context, "purge.cloud_hours", 6))
+    }
+    var tokenHours by remember {
+        mutableIntStateOf(SourceSettings.getPurgeHours(context, "purge.token_hours", 1))
+    }
+    LazyColumn(
+        modifier = scrollModifier.fillMaxSize().overScrollVertical(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
+    ) {
+        item {
+            SmallTitle(text = "任务精简")
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                SuperSwitch(
+                    title = "关闭监控与启动冗余",
+                    summary = "停用性能/ANR 监控、日志上传、广告预加载及自动更新检查",
+                    checked = disableMonitors && disableTelemetry && trimSdks,
+                    onCheckedChange = {
+                        disableMonitors = it
+                        disableTelemetry = it
+                        trimSdks = it
+                        SourceSettings.setPurgeSwitch(context, "purge.disable_monitors", it)
+                        SourceSettings.setPurgeSwitch(context, "purge.disable_telemetry", it)
+                        SourceSettings.setPurgeSwitch(context, "purge.trim_startup_sdks", it)
+                    }
+                )
+                SuperSwitch(
+                    title = "精简后台周期任务",
+                    summary = "暂停手机计步与闲置小组件任务，保留手表同步",
+                    checked = throttlePeriodic,
+                    onCheckedChange = {
+                        throttlePeriodic = it
+                        SourceSettings.setPurgeSwitch(context, "purge.throttle_periodic", it)
+                    }
+                )
+                if (throttlePeriodic) {
+                    BasicComponent(
+                        title = "后台云同步间隔",
+                        enabled = true,
+                        onClick = {
+                            cloudHours = if (cloudHours >= 12) 1 else cloudHours + 1
+                            SourceSettings.setPurgeHours(context, "purge.cloud_hours", cloudHours)
+                        },
+                        endActions = {
+                            Text(
+                                text = "${cloudHours} 小时",
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                style = MiuixTheme.textStyles.body2
+                            )
+                        }
+                    )
+                    BasicComponent(
+                        title = "账号刷新间隔",
+                        enabled = true,
+                        onClick = {
+                            tokenHours = if (tokenHours >= 12) 1 else tokenHours + 1
+                            SourceSettings.setPurgeHours(context, "purge.token_hours", tokenHours)
+                        },
+                        endActions = {
+                            Text(
+                                text = "${tokenHours} 小时",
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                style = MiuixTheme.textStyles.body2
+                            )
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            SmallTitle(text = "说明")
+            SectionCard {
+                Text(
+                    text = "「关闭监控与启动冗余」聚合三项：性能/ANR 监控、遥测上报、" +
+                        "推送与广告 SDK 预热。周期任务的云同步/账号刷新间隔点按循环调整（1–12 小时）。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineSportList(
+    scrollModifier: Modifier,
+    bottomPadding: Dp,
+    expandedGroups: MutableMap<String, Boolean>,
+    state: UnifiedConfigState,
+    pageEnabled: Boolean,
+    onSetTargets: (List<SwitchTarget>, Boolean) -> Unit
+) {
+    val commonCats = remember { ConfigStore.sportCategories.filter { it.isCommon } }
+    val otherCats = remember { ConfigStore.sportCategories.filter { !it.isCommon } }
+
+    LazyColumn(
+        modifier = scrollModifier
+            .fillMaxSize()
+            .overScrollVertical(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
+    ) {
+        item { SmallTitle(text = ConfigStore.sportTopSection.title) }
+        item {
+            SectionBlocksCard(
+                section = ConfigStore.sportTopSection,
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = pageEnabled,
+                onSetTargets = onSetTargets
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+
+        item { SmallTitle(text = "常用运动") }
+        commonCats.forEach { cat ->
+            item(key = "sport_${cat.pageId}") {
+                ExpandableSportCategoryCard(
+                    cat = cat,
+                    expandedGroups = expandedGroups,
+                    state = state,
+                    pageEnabled = pageEnabled,
+                    onSetTargets = onSetTargets
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+
+        item { Spacer(Modifier.height(4.dp)); SmallTitle(text = "其他分类") }
+        otherCats.forEach { cat ->
+            item(key = "sport_${cat.pageId}") {
+                ExpandableSportCategoryCard(
+                    cat = cat,
+                    expandedGroups = expandedGroups,
+                    state = state,
+                    pageEnabled = pageEnabled,
+                    onSetTargets = onSetTargets
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandableSportCategoryCard(
+    cat: SportCategorySpec,
+    expandedGroups: MutableMap<String, Boolean>,
+    state: UnifiedConfigState,
+    pageEnabled: Boolean,
+    onSetTargets: (List<SwitchTarget>, Boolean) -> Unit
+) {
+    val expandKey = "cat_${cat.pageId}"
+    val expanded = expandedGroups[expandKey] ?: false
+    val tabTarget = remember(cat.tabKey) { SwitchTarget.SportItem(cat.tabKey, defaultEnabled = false) }
+    val tabHidden = ConfigStore.isTargetChecked(state, tabTarget)
+    val (active, total) = ConfigStore.countSectionActive(cat.sections, state)
+    val subtitle = if (tabHidden) "已隐藏分类" else "已隐藏 $active / $total"
+
+    Card(modifier = mCardModifier()) {
+        MiuixExpandableGroup(
+            title = cat.title,
+            summary = subtitle,
+            expanded = expanded,
+            checked = tabHidden,
+            enabled = pageEnabled,
+            onToggleExpand = { expandedGroups[expandKey] = !expanded },
+            onCheckedChange = { onSetTargets(listOf(tabTarget), it) }
+        ) {
+            val subEnabled = pageEnabled && !tabHidden
+            cat.sections.flatMap { it.blocks }.forEach { block ->
+                RenderSettingBlock(
+                    block = block,
+                    expandedGroups = expandedGroups,
+                    state = state,
+                    pageEnabled = subEnabled,
+                    onSetTargets = onSetTargets,
+                    indentLevel = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineSectionList(
+    sections: List<SectionSpec>,
+    scrollModifier: Modifier,
+    bottomPadding: Dp,
+    expandedGroups: MutableMap<String, Boolean>,
+    state: UnifiedConfigState,
+    pageEnabled: Boolean,
+    onSetTargets: (List<SwitchTarget>, Boolean) -> Unit
+) {
+    LazyColumn(
+        modifier = scrollModifier
+            .fillMaxSize()
+            .overScrollVertical(),
+        contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp + bottomPadding)
+    ) {
+        sections.forEach { sec ->
+            item { SmallTitle(text = sec.title) }
+            item {
+                SectionBlocksCard(
+                    section = sec,
+                    expandedGroups = expandedGroups,
+                    state = state,
+                    pageEnabled = pageEnabled,
+                    onSetTargets = onSetTargets
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionBlocksCard(
+    section: SectionSpec,
+    expandedGroups: MutableMap<String, Boolean>,
+    state: UnifiedConfigState,
+    pageEnabled: Boolean,
+    onSetTargets: (List<SwitchTarget>, Boolean) -> Unit
+) {
+    Card(modifier = mCardModifier()) {
+        section.blocks.forEach { block ->
+            RenderSettingBlock(
+                block = block,
+                expandedGroups = expandedGroups,
+                state = state,
+                pageEnabled = pageEnabled,
+                onSetTargets = onSetTargets,
+                indentLevel = 0
+            )
+        }
+    }
+}
+
+@Composable
+private fun RenderSettingBlock(
+    block: SettingBlock,
+    expandedGroups: MutableMap<String, Boolean>,
+    state: UnifiedConfigState,
+    pageEnabled: Boolean,
+    onSetTargets: (List<SwitchTarget>, Boolean) -> Unit,
+    indentLevel: Int
+) {
+    val rowPadding = remember(indentLevel) {
+        PaddingValues(
+            start = (16 + indentLevel * 16).dp,
+            end = 16.dp,
+            top = 13.dp,
+            bottom = 13.dp
+        )
+    }
+    val childPadding = remember(indentLevel) {
+        PaddingValues(
+            start = (32 + indentLevel * 16).dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = 12.dp
+        )
+    }
+
+    when (block) {
+        is SettingBlock.Single -> {
+            SuperSwitch(
+                title = block.label,
+                summary = block.summary,
+                checked = ConfigStore.isTargetChecked(state, block.target),
+                enabled = pageEnabled,
+                insideMargin = rowPadding,
+                onCheckedChange = { onSetTargets(listOf(block.target), it) }
+            )
+        }
+
+        is SettingBlock.ContainerGroup -> {
+            val parentChecked = ConfigStore.isTargetChecked(state, block.parentTarget)
+            val expanded = expandedGroups[block.id] ?: block.defaultExpanded
+            val childActive = block.children.count { ConfigStore.isTargetChecked(state, it.target) }
+            val summaryText = block.parentSummary ?: if (parentChecked) {
+                "已隐藏整组"
+            } else {
+                "已隐藏 $childActive / ${block.children.size}"
+            }
+
+            MiuixExpandableGroup(
+                title = block.parentLabel,
+                summary = summaryText,
+                expanded = expanded,
+                checked = parentChecked,
+                enabled = pageEnabled,
+                insideMargin = rowPadding,
+                onToggleExpand = { expandedGroups[block.id] = !expanded },
+                onCheckedChange = { onSetTargets(listOf(block.parentTarget), it) }
+            ) {
+                block.children.forEach { child ->
+                    SuperSwitch(
+                        title = child.label,
+                        summary = child.summary,
+                        checked = if (parentChecked) true else ConfigStore.isTargetChecked(state, child.target),
+                        enabled = pageEnabled && !parentChecked,
+                        insideMargin = childPadding,
+                        onCheckedChange = { onSetTargets(listOf(child.target), it) }
+                    )
+                }
+            }
+        }
+
+        is SettingBlock.AggregateGroup -> {
+            val childTargets = block.children.map { it.target }
+            val checkedCount = block.children.count { ConfigStore.isTargetChecked(state, it.target) }
+            val allChecked = block.children.isNotEmpty() && checkedCount == block.children.size
+            val expanded = expandedGroups[block.id] ?: block.defaultExpanded
+
+            MiuixExpandableGroup(
+                title = block.masterLabel,
+                summary = block.masterSummary ?: "已隐藏 $checkedCount / ${block.children.size}",
+                expanded = expanded,
+                checked = allChecked,
+                enabled = pageEnabled,
+                insideMargin = rowPadding,
+                onToggleExpand = { expandedGroups[block.id] = !expanded },
+                onCheckedChange = { onSetTargets(childTargets, it) }
+            ) {
+                block.children.forEach { child ->
+                    SuperSwitch(
+                        title = child.label,
+                        summary = child.summary,
+                        checked = ConfigStore.isTargetChecked(state, child.target),
+                        enabled = pageEnabled,
+                        insideMargin = childPadding,
+                        onCheckedChange = { onSetTargets(listOf(child.target), it) }
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun MiuixExpandableGroup(

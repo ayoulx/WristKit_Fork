@@ -142,29 +142,7 @@ internal fun formatDiagnosticReport(
         sdk = android.os.Build.VERSION.SDK_INT,
         brand = android.os.Build.BRAND,
         userId = android.os.Process.myUid() / 100000
-    ) + run {
-        // 方向锁定排查用：报告里记录系统当前旋转设置（本模块没有写旋转的代码路径）。
-        val rotation = runCatching {
-            android.provider.Settings.System.getInt(
-                context.contentResolver,
-                android.provider.Settings.System.ACCELEROMETER_ROTATION, -1
-            )
-        }.getOrDefault(-1)
-        "自动旋转=" + when (rotation) {
-            1 -> "开启"
-            0 -> "关闭（方向锁定）"
-            else -> "未知"
-        } +
-            runCatching {
-                val file = java.io.File(java.io.File(context.noBackupFilesDir, "huawei_trim"), "rotate_restart.json")
-                if (!file.isFile) return@runCatching ""
-                val json = org.json.JSONObject(file.readText())
-                val before = json.optInt("before", -1)
-                val after = json.optInt("after", -1)
-                if (before < 0 || after < 0) "" else " 上次重启: " +
-                    (if (before == 1) "开" else "关") + "→" + (if (after == 1) "开" else "关")
-            }.getOrDefault("") + "\n"
-    }
+    )
 }
 
 private fun formatReportWithSettings(
@@ -197,7 +175,7 @@ private fun formatReportWithSettings(
     val sourceScopeName = "通知管理"
 
     appendLine("WristTrim Diagnostic Report · 腕刻诊断")
-    appendLine("格式 4 | 腕刻 v${ConfigStore.APP_VERSION_NAME} (${ConfigStore.APP_VERSION_CODE}) | ${dateFormat.format(java.util.Date(now))}")
+    appendLine("格式 3 | 腕刻 v${ConfigStore.APP_VERSION_NAME} (${ConfigStore.APP_VERSION_CODE}) | ${dateFormat.format(java.util.Date(now))}")
     appendLine()
     appendLine("【定位结果】")
     appendLine("界面精简 · " + when {
@@ -298,48 +276,12 @@ private fun formatReportWithSettings(
     appendLine("精简=$trimEnabled 已有规则配置=${state.trimConfigExists} 已有内页配置=${state.detailPrefsExists}")
     appendLine("联动=$linkageEnabled 时钟=$clockEnabled 日历=$calendarEnabled 勿扰=$dndEnabled 实况窗=$liveEnabled")
     appendLine("运动健康通知使用权=${state.healthNotificationListenerEnabled} 助手勿扰权限=${state.dndPolicyGranted}")
-    for ((label, switches) in listOf("净化" to state.layoutSwitches, "运动" to state.sportItems, "内页" to state.detailSwitches)) {
+    for ((label, switches) in listOf("界面" to state.layoutSwitches, "运动" to state.sportItems, "内页" to state.detailSwitches)) {
         appendLine("$label 开启项 · " + switches.filterValues { it }.keys.sorted()
             .filter { it.matches(Regex("""[A-Za-z0-9_.-]{1,100}""")) }.joinToString().ifBlank { "无" })
     }
     appendLine("运行进程 · " + snapshot.processes.joinToString { "${it.name}=${it.pid}" }.ifBlank { "无证据" })
     snapshot.traceFiles.forEach { appendLine(it) }
-    appendLine()
-    // 【功能分区】把事件按功能归堆：哪个分区没动静、哪个分区有异常，一眼可见。
-    appendLine()
-    appendLine("【功能分区】（近 15 分钟）")
-    val windowStart = now - 15 * 60_000L
-    val windowEvents = snapshot.events.filter { it.time in windowStart..now }
-    val categories = linkedMapOf(
-        "勿扰" to listOf("DND_"),
-        "实况窗" to listOf("LIVE_", "NOTIF_"),
-        "电量" to listOf("BATTERY_"),
-        "睡眠" to listOf("SLEEP_"),
-        "净化/保活" to listOf("PURGE_", "KEEPALIVE_"),
-        "界面精简" to listOf("TRIM_", "DETAIL_"),
-        "手表状态" to listOf("WATCH_STATUS_"),
-        "日历/闹钟" to listOf("CALENDAR_", "ALARM_")
-    )
-    for ((label, prefixes) in categories) {
-        val hits = windowEvents.filter { event -> prefixes.any { event.code.startsWith(it) } }
-        if (hits.isEmpty()) {
-            appendLine("$label：无活动")
-            continue
-        }
-        val failures = hits.count {
-            it.code.contains("FAILED") || it.code.contains("UNAVAILABLE") || it.code.contains("NO_SEND")
-        }
-        val latest = hits.last()
-        appendLine(
-            "$label：${hits.size} 条" +
-                (if (failures > 0) " · 异常 $failures" else "") +
-                " · 最近 ${dateFormat.format(java.util.Date(latest.time))} ${latest.code}"
-        )
-    }
-    val unclassified = windowEvents.count { event ->
-        categories.values.none { prefixes -> prefixes.any { event.code.startsWith(it) } }
-    }
-    if (unclassified > 0) appendLine("其他（模块/进程/挂载）：$unclassified 条")
     appendLine()
     appendLine("【事件时间线】* 为近 15 分钟的当前进程事件。不同时间的事件可能来自不同操作。")
     val recent = current.toSet()

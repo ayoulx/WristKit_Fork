@@ -18,8 +18,8 @@ android {
         applicationId = "dev.wristkit"
         minSdk = 28
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.2.2"
+        versionCode = 46
+        versionName = "1.3.0"
     }
 
     val keystorePath = System.getenv("WRISTKIT_KEYSTORE")

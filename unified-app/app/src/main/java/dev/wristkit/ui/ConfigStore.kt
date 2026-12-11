@@ -1210,58 +1210,17 @@ object ConfigStore {
             Process.killProcess(Process.myPid())
             return@withContext true to "正在重启运动健康…"
         }
-        // 重启只拉起 :PhoneService（联动命脉），不打开宿主界面——界面精简
-        // 在用户自己打开运动健康时才需要，没必要替用户弹界面。
-        // 同时记录重启前后的自动旋转设置，给「方向锁定被关」留证据。
-        val before = readAutoRotate(context)
         val script = """
             P=${'$'}(pidof $HOST_PKG 2>/dev/null)
             am force-stop $HOST_PKG >/dev/null 2>&1
-            am startservice -n $HOST_PKG/com.huawei.hwservicesmgr.PhoneService >/dev/null 2>&1
-            for i in 1 2 3 4 5 6 7 8 9 10; do
-              if pidof $HOST_PKG >/dev/null 2>&1; then break; fi
-              sleep 0.3
-            done
-            if ! pidof $HOST_PKG >/dev/null 2>&1; then
-              am start-foreground-service -n $HOST_PKG/com.huawei.hwservicesmgr.PhoneService >/dev/null 2>&1
-              sleep 1
-            fi
-            if ! pidof $HOST_PKG >/dev/null 2>&1; then
-              monkey -p $HOST_PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
-            fi
+            monkey -p $HOST_PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || am start -n $HOST_PKG/.MainActivity >/dev/null 2>&1
             if [ -n "${'$'}P" ]; then echo "RESTARTED"; else echo "STARTED"; fi
         """.trimIndent()
         val out = runRoot(script)
-        val after = readAutoRotate(context)
-        recordRotateWatch(context, before, after)
-        val rotateNote = if (before >= 0 && after >= 0 && before != after) {
-            "（自动旋转被改动：${if (before == 1) "开" else "关"} → ${if (after == 1) "开" else "关"}）"
-        } else {
-            ""
-        }
-        return@withContext when {
+        when {
             out == null -> false to "未取得 Root 权限，请手动强行停止并重开华为运动健康"
-            out.contains("RESTARTED") -> true to "已重启华为运动健康的联动进程，无界面拉起$rotateNote"
-            else -> true to "运动健康此前未在后台运行，已拉起联动进程并加载最新配置$rotateNote"
-        }
-    }
-
-    /** 读系统自动旋转设置：1=开（可旋转），0=关（方向锁定），-1=未知。 */
-    fun readAutoRotate(context: Context): Int = runCatching {
-        android.provider.Settings.System.getInt(
-            context.contentResolver,
-            android.provider.Settings.System.ACCELEROMETER_ROTATION, -1
-        )
-    }.getOrDefault(-1)
-
-    /** 重启前后的旋转读数落盘（诊断报告会带上），给方向锁定问题留证据。 */
-    private fun recordRotateWatch(context: Context, before: Int, after: Int) {
-        runCatching {
-            val dir = File(context.noBackupFilesDir, "huawei_trim")
-            if (!dir.isDirectory && !dir.mkdirs()) return@runCatching
-            File(dir, "rotate_restart.json").writeText(
-                "{\"before\":$before,\"after\":$after,\"at\":${System.currentTimeMillis()}}"
-            )
+            out.contains("RESTARTED") -> true to "已重启华为运动健康，界面与联动配置已生效"
+            else -> true to "运动健康此前未在后台运行，已启动并加载最新配置"
         }
     }
 
@@ -1271,21 +1230,6 @@ object ConfigStore {
             out == null -> false to "需要 Root 权限才能重启系统时钟"
             out.contains("KILLED") -> true to "已重启系统时钟，闹钟同步桥接将在下次打开时钟时接管"
             else -> true to "系统时钟当前未在运行，下次启动时会自动生效"
-        }
-    }
-
-    /** 重启小米通知管理：让后台图标与通知拦截钩子加载最新版本（系统会自行重绑）。 */
-    suspend fun restartNotificationManagerWithDetail(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val out = runRoot(
-            "P=\$(pidof com.miui.notification 2>/dev/null); " +
-                "am force-stop com.miui.notification >/dev/null 2>&1; " +
-                "for i in 1 2 3 4 5 6 7 8 9 10; do if pidof com.miui.notification >/dev/null 2>&1; then break; fi; sleep 0.3; done; " +
-                "if [ -n \"\$P\" ]; then echo KILLED; else echo NOPID; fi"
-        )
-        when {
-            out == null -> false to "需要 Root 权限才能重启通知管理"
-            out.contains("KILLED") -> true to "已重启通知管理，后台图标同步会使用最新版本"
-            else -> true to "通知管理当前未在运行，系统会在需要时自动拉起"
         }
     }
 
