@@ -7,15 +7,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
@@ -32,13 +31,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -54,7 +55,7 @@ private val eventLine = Regex(
     """^[* ] (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) pid=(\d+) ([A-Z][A-Z0-9_]*)(.*)$"""
 )
 
-/** 按图四排版重写的日志页：搜索、模块日志/详细日志、错误红叉卡片。 */
+/** 日志页：搜索 + 模块日志/详细日志 + 错误红叉事件卡；key 用下标，避免重复 key 闪退。 */
 @Composable
 internal fun LogsPage(
     onExportFile: () -> Unit,
@@ -67,16 +68,18 @@ internal fun LogsPage(
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf(TextFieldValue("")) }
 
-    LaunchedEffect(Unit) {
-        report = ConfigStore.collectDiagnosticReport(context)
+    val loadLogs: () -> Unit = {
+        scope.launch {
+            report = runCatching { ConfigStore.collectDiagnosticReport(context) }
+                .getOrDefault("读取日志失败。")
+        }
     }
+    LaunchedEffect(Unit) { loadLogs() }
 
     val processNames = remember(report) {
         Regex("""运行进程 · (.*)""").find(report)?.groupValues?.getOrNull(1)
             ?.split(", ")?.mapNotNull { part ->
-                val name = part.substringBefore("=")
-                val pid = part.substringAfter("=").trim()
-                pid to name
+                part.substringAfter("=").trim() to part.substringBefore("=")
             }?.toMap().orEmpty()
     }
 
@@ -84,10 +87,8 @@ internal fun LogsPage(
         report.lineSequence().mapNotNull { line ->
             val match = eventLine.matchEntire(line) ?: return@mapNotNull null
             val (time, pid, code, detail) = match.destructured
-            val error = detail.contains("error=")
-                || code.contains("FAILED")
-                || code.contains("UNAVAILABLE")
-                || code.contains("NO_SEND")
+            // 只有真异常（error= / *_FAILED）标红；*_UNAVAILABLE 是可选路径不可用。
+            val error = detail.contains("error=") || code.contains("FAILED")
             LogEvent(
                 fullTime = time,
                 process = processNames[pid] ?: "pid=$pid",
@@ -112,49 +113,58 @@ internal fun LogsPage(
             contentPadding = pageContentPadding(insets),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(key = "actions") {
+            item(key = "toolbar") {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "⌕",
-                        fontSize = 20.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(end = 2.dp)
-                    )
+                    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                        Text("⌕", fontSize = 19.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
                     BasicTextField(
                         value = query,
                         onValueChange = { query = it },
                         singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(
-                            color = MiuixTheme.colorScheme.onSurface,
-                            fontSize = 14.sp
-                        ),
+                        textStyle = TextStyle(color = MiuixTheme.colorScheme.onSurface, fontSize = 14.sp),
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(18.dp))
                             .background(MiuixTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
                     ) { inner ->
                         if (query.text.isEmpty()) {
                             Text(
-                                text = "搜索",
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                fontSize = 14.sp
+                                "搜索",
+                                fontSize = 14.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
                         }
                         inner()
                     }
-                    Text(
-                        text = "↧",
-                        fontSize = 20.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .padding(horizontal = 6.dp)
-                            .clickableSafe { onExportFile() }
-                    )
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                scope.launch {
+                                    val summary = ConfigStore.clearLogs(context)
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        summary ?: "清理完成",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                    loadLogs()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("⌫", fontSize = 17.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                    Box(
+                        Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).clickable { onExportFile() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("↧", fontSize = 19.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
                 }
             }
 
@@ -178,17 +188,11 @@ internal fun LogsPage(
                         )
                     }
                 }
-                items(filtered, key = { it.fullTime + it.code + it.detail }) { event ->
-                    LogEventCard(event) {
-                        scope.launch {
-                            clipboard.setText(
-                                androidx.compose.ui.text.AnnotatedString(
-                                    "${event.fullTime} ${event.code}${event.detail}"
-                                )
-                            )
-                        }
-                    }
-                }
+                // 用下标作 key：同一时刻不同进程的相同事件不会触发重复 key 崩溃。
+                items(filtered.size) { index -> LogEventCard(filtered[index]) {
+                    val event = filtered[index]
+                    clipboard.setText(AnnotatedString("${event.fullTime} ${event.code}${event.detail}"))
+                } }
             } else {
                 item(key = "detail") {
                     Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -213,12 +217,9 @@ private fun LogEventCard(event: LogEvent, onCopy: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
+            .clickable { onCopy() }
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
-        ) {
+        Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             Box(
                 modifier = Modifier
                     .size(20.dp)
@@ -229,26 +230,28 @@ private fun LogEventCard(event: LogEvent, onCopy: () -> Unit) {
                 Text(
                     text = if (event.error) "×" else "i",
                     color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = event.code,
-                        style = MiuixTheme.textStyles.body1,
+                        text = event.code.replace("_", "_\u200B"),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = event.fullTime.substring(5),
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = "dev.wristkit → ${event.process}",
                     fontSize = 11.sp,
@@ -256,16 +259,12 @@ private fun LogEventCard(event: LogEvent, onCopy: () -> Unit) {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = event.detail.ifBlank { event.code },
+                    text = event.detail.ifBlank { event.code }.replace("_", "_\u200B"),
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    maxLines = 4
+                    fontSize = 11.sp,
+                    color = MiuixTheme.colorScheme.onSurface
                 )
             }
         }
     }
 }
-
-private fun Modifier.clickableSafe(onClick: () -> Unit): Modifier =
-    this.clickable { onClick() }
